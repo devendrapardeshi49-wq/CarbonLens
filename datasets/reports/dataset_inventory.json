@@ -1,0 +1,800 @@
+{
+  "inspected_at": "2026-12-25T06:04:30.282801+00:00",
+  "datasets_dir": "datasets/",
+  "total_files": 4,
+  "files": [
+    {
+      "file_name": "1._Baseline_Carbon_Dioxide_Emission_Database_Version_22.0.xlsx",
+      "format": "xlsx",
+      "size_bytes": 1009854,
+      "size_mb": 0.96,
+      "sha256": "f2341efe03d2fce4177a4a7090b8a946a5ac5ae32b41d784882d0226f2eb4860",
+      "inspection_status": "OK",
+      "identified_resource": "CEA CO2 Baseline Database for the Indian Power Sector (Version 22.0)",
+      "suitable_purpose": "Authoritative Indian Scope 2 grid electricity emission factors (tCO2/MWh = kg CO2/kWh).",
+      "details": {
+        "sheets": [
+          {
+            "sheet_name": "Data",
+            "approx_rows": 4475,
+            "sample_non_empty_rows": [
+              [
+                "S_NO",
+                "NAME",
+                "UNIT_NO",
+                "DT_ COMM",
+                "CAPACITY as on 31.03.2026 (MW) ",
+                "STATE",
+                "SECTOR",
+                "SYSTEM",
+                "TYPE",
+                "FUEL 1",
+                "FUEL 2",
+                "2017-18\n\nNet \nGeneration \nGWh"
+              ],
+              [
+                "1",
+                "AGARTALA GT",
+                "0",
+                "",
+                "135",
+                "TRIPURA",
+                "CENTER",
+                "NEEPCO/NTPC JV",
+                "THERMAL",
+                "GAS",
+                "n/a",
+                "663.7745"
+              ],
+              [
+                "1",
+                "AGARTALA GT",
+                "1",
+                "1998-02-05 00:00:00",
+                "21",
+                "TRIPURA",
+                "CENTER",
+                "NEEPCO",
+                "THERMAL",
+                "GAS",
+                "n/a",
+                ""
+              ],
+              [
+                "1",
+                "AGARTALA GT",
+                "2",
+                "1998-02-25 00:00:00",
+                "21",
+                "TRIPURA",
+                "CENTER",
+                "NEEPCO",
+                "THERMAL",
+                "GAS",
+                "n/a",
+                ""
+              ],
+              [
+                "1",
+                "AGARTALA GT",
+                "3",
+                "1998-03-29 00:00:00",
+                "21",
+                "TRIPURA",
+                "CENTER",
+                "NEEPCO",
+                "THERMAL",
+                "GAS",
+                "n/a",
+                ""
+              ],
+              [
+                "1",
+                "AGARTALA GT",
+                "4",
+                "1998-06-26 00:00:00",
+                "21",
+                "TRIPURA",
+                "CENTER",
+                "NEEPCO",
+                "THERMAL",
+                "GAS",
+                "n/a",
+                ""
+              ]
+            ]
+          },
+          {
+            "sheet_name": "Results",
+            "approx_rows": 68,
+            "sample_non_empty_rows": [
+              [
+                "",
+                "",
+                "CENTRAL ELECTRICITY AUTHORITY: CO2 BASELINE DATABASE",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                ""
+              ],
+              [
+                "",
+                "",
+                "VERSION ",
+                "",
+                "",
+                "",
+                "",
+                "22.0",
+                "",
+                "",
+                "",
+                ""
+              ],
+              [
+                "",
+                "",
+                "DATE",
+                "",
+                "",
+                "",
+                "",
+                "2026-08-01 00:00:00",
+                "",
+                "",
+                "",
+                ""
+              ],
+              [
+                "",
+                "",
+                "BASELINE METHODOLOGY",
+                "",
+                "",
+                "",
+                "",
+                "ACM0002 / Ver 22.0 and \"Tool to Calculate the Emission Facto",
+                "",
+                "",
+                "",
+                ""
+              ],
+              [
+                "",
+                "",
+                "EMISSION FACTORS",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                ""
+              ],
+              [
+                "",
+                "",
+                "Emission Factors (tCO2/MWh) (excl. Imports)",
+                "",
+                "",
+                "2016-17",
+                "2017-18",
+                "2018-19",
+                "2019-20",
+                "2020-21",
+                "2021-22",
+                "2022-23"
+              ]
+            ]
+          },
+          {
+            "sheet_name": "Transfer (1G)",
+            "approx_rows": 264,
+            "sample_non_empty_rows": [
+              [
+                "",
+                "ELECTRICITY TRANSFERS",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                ""
+              ],
+              [
+                "",
+                "(Net, in GWh)",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                ""
+              ],
+              [
+                "",
+                "How to read: ",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                ""
+              ],
+              [
+                "",
+                "– \"From India to Buthan -3299.0\" = \"India IMPORTED 3299.0 GW",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                ""
+              ],
+              [
+                "",
+                "– \"From India to Nepal 209.0\" = \"India EXPORTED 290.0 GWh to",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                ""
+              ],
+              [
+                "",
+                "– \"India Net Imports 4852.7\" = \"India made net IMPORTS of 48",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                ""
+              ]
+            ]
+          },
+          {
+            "sheet_name": "Units + Abbrev",
+            "approx_rows": 94,
+            "sample_non_empty_rows": [
+              [
+                "",
+                "UNITS + ABBREVIATIONS",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                ""
+              ],
+              [
+                "",
+                "Units",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                ""
+              ],
+              [
+                "",
+                "",
+                "",
+                "Coal",
+                "Lignite",
+                "Gas",
+                "Oil",
+                "Diesel",
+                "Naptha",
+                "",
+                ""
+              ],
+              [
+                "",
+                "Units for Fuel Consumption (t = metric tonnes, lt = liters)",
+                "",
+                "1'000 t",
+                "1'000 t",
+                "1'000'000 Nm3",
+                "1,000 lt",
+                "1,000 lt",
+                "1'000 t",
+                "",
+                ""
+              ],
+              [
+                "",
+                "Units for GCV",
+                "",
+                "kcal /kg",
+                "kcal /kg",
+                "kcal /Nm3",
+                "kcal /kg",
+                "kcal /kg",
+                "kcal /kg",
+                "",
+                ""
+              ],
+              [
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "Units:\n- Coal, lignite, oil, diesel, naptha: kcal/kg\n- Gas: "
+              ]
+            ]
+          },
+          {
+            "sheet_name": "Assumptions",
+            "approx_rows": 135,
+            "sample_non_empty_rows": [
+              [
+                "",
+                "BASE PARAMETERS AND ASSUMPTIONS",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                ""
+              ],
+              [
+                "",
+                "Fuel Emission Factors (EF) (Source: for Indian Coal/Lignite ",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                ""
+              ],
+              [
+                "",
+                "",
+                "Unit",
+                "Coal",
+                "Imported Coal",
+                "Lignite",
+                "Gas",
+                "Oil",
+                "Diesel",
+                "Naphta",
+                "Corex",
+                ""
+              ],
+              [
+                "",
+                "EF based on NCV",
+                "gCO2 /MJ",
+                "95.8",
+                "89.5",
+                "106.2",
+                "54.3",
+                "75.5",
+                "72.6",
+                "69.3",
+                "0",
+                ""
+              ],
+              [
+                "",
+                "Delta GCV NCV",
+                "%",
+                "0.036",
+                "0.05",
+                "0.036",
+                "0.1",
+                "0.05",
+                "0.05",
+                "0.05",
+                "n/a",
+                ""
+              ],
+              [
+                "",
+                "EF based on GCV",
+                "gCO2 /MJ",
+                "92.47104247104247",
+                "85.23809523809524",
+                "102.50965250965251",
+                "49.36363636363636",
+                "71.9047619047619",
+                "69.14285714285714",
+                "66",
+                "0",
+                ""
+              ]
+            ]
+          }
+        ],
+        "sheet_count": 5
+      }
+    },
+    {
+      "file_name": "Corporate-Value-Chain-Accounting-Reporing-Standard_041613_2.pdf",
+      "format": "pdf",
+      "size_bytes": 6177981,
+      "size_mb": 5.89,
+      "sha256": "c748e35216aedd90fff3dc580b233f37cbaf9e6cefd211c88e92965bded54b91",
+      "inspection_status": "OK",
+      "identified_resource": "GHG Protocol Corporate Value Chain (Scope 3) Accounting & Reporting Standard",
+      "suitable_purpose": "Scope 3 methodology guidance (category definitions, allocation, data quality, double-counting rules).",
+      "details": {
+        "pages": 152,
+        "metadata": {
+          "/CreationDate": "D:20130416132320-04'00'",
+          "/Creator": "Adobe InDesign CS6 (Macintosh)",
+          "/ModDate": "D:20130416132526-04'00'",
+          "/Producer": "Adobe PDF Library 10.0.1",
+          "/Trapped": "/False"
+        },
+        "sample_pages": [
+          {
+            "page": 1,
+            "preview": "Corporate Value Chain (Scope 3) Accounting and Reporting Standard Supplement to the GHG Protocol Corporate Accounting and Reporting Standard CO 2 CH 4 SF 6 N2O HFCs PFCs purchased electricity, steam, heating & cooling for own use purchased goods and services capital goods fuel and energy related activities transportation and distribution waste generated in operations business travel transportation and distribution processing of sold products use of sold products end-of-life treatment of sold pro"
+          },
+          {
+            "page": 2,
+            "preview": "[02] Corporate Value Chain (Scope 3) Accounting and Reporting Standard GHG Protocol Team Pankaj Bhatia, World Resources Institute Cynthia Cummis, World Resources Institute Andrea Brown, World Business Council for Sustainable Development David Rich, World Resources Institute Laura Draucker, World Resources Institute Holly Lahd, World Resources Institute Steering Committee Gerald Rebitzer, Amcor Ltd. Nigel Topping, Frances Way, Carbon Disclosure Project (CDP) Graham Sinden, The Carbon Trust H. Sco"
+          },
+          {
+            "page": 3,
+            "preview": "[01] CHAPTER 02 Defining Business Goals guidance guidance guidancerequirements guidancerequirements guidancerequirements guidance guidance guidancerequirements guidance guidancerequirements Table of Contents CHAPTERS 1. Introduction 02 2. Business Goals 10 3. Summary of Steps and Requirements 18 4. Accounting and Reporting Principles 22 5. Identifying Scope 3 Emissions 26 6. Setting the Scope 3 Boundary 58 7. Collecting Data 64 8. Allocating Emissions 86 9. Setting a GHG Reduction Target and Tra"
+          },
+          {
+            "page": 5,
+            "preview": "[03] Introduction E missions of the anthropogenic greenhouse gases (GHG) that drive climate change and its impacts around the world are growing. According to climate scientists, global carbon dioxide emissions must be cut by as much as 85 percent below 2000 levels by 2050 to limit global mean temperature increase to 2 degrees Celsius above pre-industrial levels. 1 Temperature rise above this level will produce increasingly unpredictable and dangerous impacts for people and ecosystems. As a resul"
+          },
+          {
+            "page": 6,
+            "preview": "[04] Corporate Value Chain (Scope 3) Accounting and Reporting Standard 1.1 The Greenhouse Gas Protocol The Greenhouse Gas Protocol (GHG Protocol) is a multi-stakeholder partnership of businesses, non- governmental organizations (NGOs), governments, and others convened by the World Resources Institute (WRI) and the World Business Council for Sustainable Development (WBCSD). Launched in 1998, the mission of the GHG Protocol is to develop internationally accepted greenhouse gas (GHG) accounting and"
+          },
+          {
+            "page": 7,
+            "preview": "[05] CHAPTER 01 Introduction The Scope 3 Standard complements and builds upon the Corporate Standard to promote additional completeness and consistency in the way companies account for and report on indirect emissions from value chain activities. The Corporate Standard classifies a company’s direct and indirect GHG emissions into three “scopes,” and requires that companies account for and report all scope 1 emissions (i.e., direct emissions from owned or controlled sources) and all scope 2 emiss"
+          }
+        ],
+        "scope3_category_mentions_first_60_pages": [
+          "Category 1",
+          "Category 2",
+          "Category 3",
+          "Category 4",
+          "Category 5",
+          "Category 6",
+          "Category 7",
+          "Category 8",
+          "Category 9",
+          "Category 10",
+          "Category 11",
+          "Category 12",
+          "Category 13",
+          "Category 14",
+          "Category 15"
+        ]
+      }
+    },
+    {
+      "file_name": "EFDB_output.xlsx.xls",
+      "format": "xls",
+      "size_bytes": 2968565,
+      "size_mb": 2.83,
+      "sha256": "b49dd21d00cabdd595e9039148d57b3de2354a5023e5d3dfda2b91d7ccd1d375",
+      "inspection_status": "OK",
+      "identified_resource": "IPCC Emission Factor Database (EFDB Export)",
+      "suitable_purpose": "Authoritative IPCC fuel combustion emission factor lookup & cross-verification (Scope 1).",
+      "details": {
+        "true_container": "xlsx (zip)",
+        "sheets": [
+          {
+            "sheet_name": "Sheet1",
+            "sampled_rows": 2000,
+            "columns": [
+              "EF ID",
+              "IPCC 1996 Source/Sink Category",
+              "IPCC 2006 Source/Sink Category",
+              "Gas",
+              "Fuel 1996",
+              "Fuel 2006",
+              "C pool",
+              "Type of parameter",
+              "Description",
+              "Technologies / Practices",
+              "Parameters / Conditions",
+              "Region / Regional Conditions",
+              "Abatement / Control Technologies",
+              "Other properties",
+              "Value",
+              "Unit",
+              "Equation",
+              "IPCC Worksheet",
+              "Technical Reference",
+              "Source of data",
+              "Data provider"
+            ],
+            "dtypes": {
+              "EF ID": "int64",
+              "IPCC 1996 Source/Sink Category": "str",
+              "IPCC 2006 Source/Sink Category": "str",
+              "Gas": "str",
+              "Fuel 1996": "str",
+              "Fuel 2006": "str",
+              "C pool": "float64",
+              "Type of parameter": "str",
+              "Description": "str",
+              "Technologies / Practices": "str",
+              "Parameters / Conditions": "str",
+              "Region / Regional Conditions": "str",
+              "Abatement / Control Technologies": "str",
+              "Other properties": "str",
+              "Value": "str",
+              "Unit": "str",
+              "Equation": "str",
+              "IPCC Worksheet": "str",
+              "Technical Reference": "str",
+              "Source of data": "str",
+              "Data provider": "str"
+            },
+            "missing_counts_sample": {
+              "EF ID": 0,
+              "IPCC 1996 Source/Sink Category": 1,
+              "IPCC 2006 Source/Sink Category": 10,
+              "Gas": 0,
+              "Fuel 1996": 1407,
+              "Fuel 2006": 1407,
+              "C pool": 2000,
+              "Type of parameter": 0,
+              "Description": 0,
+              "Technologies / Practices": 1091,
+              "Parameters / Conditions": 1003,
+              "Region / Regional Conditions": 318,
+              "Abatement / Control Technologies": 1927,
+              "Other properties": 1473,
+              "Value": 0,
+              "Unit": 0,
+              "Equation": 600,
+              "IPCC Worksheet": 0,
+              "Technical Reference": 222,
+              "Source of data": 0,
+              "Data provider": 0
+            },
+            "duplicate_rows_sample": 0,
+            "head_3": [
+              {
+                "EF ID": "62639",
+                "IPCC 1996 Source/Sink Category": "6A - Solid Waste Disposal on Land\n",
+                "IPCC 2006 Source/Sink Category": "4.A - Solid Waste Disposal\n",
+                "Gas": "METHANE\n",
+                "Fuel 1996": "",
+                "Fuel 2006": "",
+                "C pool": "",
+                "Type of parameter": "1996 IPCC default",
+                "Description": "Municipal Solid Waste (MSW) Generation Rate",
+                "Technologies / Practices": "",
+                "Parameters / Conditions": "",
+                "Region / Regional Conditions": "United States of America",
+                "Abatement / Control Technologies": "",
+                "Other properties": "",
+                "Value": "2.0",
+                "Unit": "kg/cap/day",
+                "Equation": "Equation 5.1 on Page 5.6 and Equation 5.3 on Page 5.7 of the IPCC Good Practice Guidance and Uncertainty Management in National Greenhouse Gas Inventories ",
+                "IPCC Worksheet": "Worksheet 6-1A (SUPPLEMENTAL)",
+                "Technical Reference": "US Environmental Protection Agency (1995), Section 2.4, Landfills, in Compilation of Air Pollutant Emission Factors, Volume 1: Stationary Point and Area Sources, Fifth Edition, AP-42. US EPA Office of Air Quality Planning and Standards, Research Triangle Park, North Carolina, USA.",
+                "Source of data": "Revised 1996 IPCC Guidelines for National Greenhouse Gas Inventories (Table 6-1 on Pages 6.6 - 6.7 of the Reference Manual)",
+                "Data provider": "IPCC"
+              },
+              {
+                "EF ID": "62640",
+                "IPCC 1996 Source/Sink Category": "6A - Solid Waste Disposal on Land\n",
+                "IPCC 2006 Source/Sink Category": "4.A - Solid Waste Disposal\n",
+                "Gas": "METHANE\n",
+                "Fuel 1996": "",
+                "Fuel 2006": "",
+                "C pool": "",
+                "Type of parameter": "1996 IPCC default",
+                "Description": "Municipal Solid Waste (MSW) Generation Rate",
+                "Technologies / Practices": "",
+                "Parameters / Conditions": "",
+                "Region / Regional Conditions": "Canada",
+                "Abatement / Control Technologies": "",
+                "Other properties": "",
+                "Value": "1.81",
+                "Unit": "kg/cap/day",
+                "Equation": "Equation 5.1 on Page 5.6 and Equation 5.3 on Page 5.7 of the IPCC Good Practice Guidance and Uncertainty Management in National Greenhouse Gas Inventories ",
+                "IPCC Worksheet": "Worksheet 6-1A (SUPPLEMENTAL)",
+                "Technical Reference": "OECD (1995), OECD Environmental Data Compendium 1995. Organisation for Economic Co-operation and Development.",
+                "Source of data": "Revised 1996 IPCC Guidelines for National Greenhouse Gas Inventories (Table 6-1 on Pages 6.6 - 6.7 of the Reference Manual)",
+                "Data provider": "IPCC"
+              },
+              {
+                "EF ID": "62641",
+                "IPCC 1996 Source/Sink Category": "6A - Solid Waste Disposal on Land\n",
+                "IPCC 2006 Source/Sink Category": "4.A - Solid Waste Disposal\n",
+                "Gas": "METHANE\n",
+                "Fuel 1996": "",
+                "Fuel 2006": "",
+                "C pool": "",
+                "Type of parameter": "1996 IPCC default",
+                "Description": "Municipal Solid Waste (MSW) Generation Rate",
+                "Technologies / Practices": "",
+                "Parameters / Conditions": "",
+                "Region / Regional Conditions": "Australia",
+                "Abatement / Control Technologies": "",
+                "Other properties": "",
+                "Value": "1.26",
+                "Unit": "kg/cap/day",
+                "Equation": "Equation 5.1 on Page 5.6 and Equation 5.3 on Page 5.7 of the IPCC Good Practice Guidance and Uncertainty Management in National Greenhouse Gas Inventories ",
+                "IPCC Worksheet": "Worksheet 6-1A (SUPPLEMENTAL)",
+                "Technical Reference": "Tom Beer, CSIRO, 1996 (Personal communication)",
+                "Source of data": "Revised 1996 IPCC Guidelines for National Greenhouse Gas Inventories (Table 6-1 on Pages 6.6 - 6.7 of the Reference Manual)",
+                "Data provider": "IPCC"
+              }
+            ]
+          }
+        ],
+        "total_rows_sheet_0": 27566,
+        "total_duplicates_sheet_0": 0
+      }
+    },
+    {
+      "file_name": "Steel_industry_data.csv",
+      "format": "csv",
+      "size_bytes": 2731389,
+      "size_mb": 2.6,
+      "sha256": "9b1cee6f9cb9cd9df2b95814ca90a9a2ff15b7f5f1fba0fae3c643e82072eacc",
+      "inspection_status": "OK",
+      "identified_resource": "UCI Steel Industry Energy Consumption Dataset (15-min plant load telemetry)",
+      "suitable_purpose": "ML training for energy anomaly detection & forecasting ONLY — NOT an Indian emission factor database.",
+      "details": {
+        "rows": 35040,
+        "columns": [
+          "date",
+          "Usage_kWh",
+          "Lagging_Current_Reactive.Power_kVarh",
+          "Leading_Current_Reactive_Power_kVarh",
+          "CO2(tCO2)",
+          "Lagging_Current_Power_Factor",
+          "Leading_Current_Power_Factor",
+          "NSM",
+          "WeekStatus",
+          "Day_of_week",
+          "Load_Type"
+        ],
+        "dtypes": {
+          "date": "str",
+          "Usage_kWh": "float64",
+          "Lagging_Current_Reactive.Power_kVarh": "float64",
+          "Leading_Current_Reactive_Power_kVarh": "float64",
+          "CO2(tCO2)": "float64",
+          "Lagging_Current_Power_Factor": "float64",
+          "Leading_Current_Power_Factor": "float64",
+          "NSM": "int64",
+          "WeekStatus": "str",
+          "Day_of_week": "str",
+          "Load_Type": "str"
+        },
+        "missing_counts": {
+          "date": 0,
+          "Usage_kWh": 0,
+          "Lagging_Current_Reactive.Power_kVarh": 0,
+          "Leading_Current_Reactive_Power_kVarh": 0,
+          "CO2(tCO2)": 0,
+          "Lagging_Current_Power_Factor": 0,
+          "Leading_Current_Power_Factor": 0,
+          "NSM": 0,
+          "WeekStatus": 0,
+          "Day_of_week": 0,
+          "Load_Type": 0
+        },
+        "duplicate_rows": 0,
+        "date_range": {
+          "first": "01/01/2018 00:15",
+          "last": "31/12/2018 00:00"
+        },
+        "numeric_summary": {
+          "Usage_kWh": {
+            "min": 0.0,
+            "max": 157.18,
+            "mean": 27.3869,
+            "median": 4.57
+          },
+          "Lagging_Current_Reactive.Power_kVarh": {
+            "min": 0.0,
+            "max": 96.91,
+            "mean": 13.0354,
+            "median": 5.0
+          },
+          "Leading_Current_Reactive_Power_kVarh": {
+            "min": 0.0,
+            "max": 27.76,
+            "mean": 3.8709,
+            "median": 0.0
+          },
+          "CO2(tCO2)": {
+            "min": 0.0,
+            "max": 0.07,
+            "mean": 0.0115,
+            "median": 0.0
+          },
+          "Lagging_Current_Power_Factor": {
+            "min": 0.0,
+            "max": 100.0,
+            "mean": 80.5781,
+            "median": 87.96
+          },
+          "Leading_Current_Power_Factor": {
+            "min": 0.0,
+            "max": 100.0,
+            "mean": 84.3679,
+            "median": 100.0
+          },
+          "NSM": {
+            "min": 0.0,
+            "max": 85500.0,
+            "mean": 42750.0,
+            "median": 42750.0
+          }
+        },
+        "categorical_values": {
+          "WeekStatus": {
+            "Weekday": 25056,
+            "Weekend": 9984
+          },
+          "Day_of_week": {
+            "Monday": 5088,
+            "Tuesday": 4992,
+            "Wednesday": 4992,
+            "Thursday": 4992,
+            "Friday": 4992,
+            "Saturday": 4992,
+            "Sunday": 4992
+          },
+          "Load_Type": {
+            "Light_Load": 18072,
+            "Medium_Load": 9696,
+            "Maximum_Load": 7272
+          }
+        }
+      }
+    }
+  ]
+}

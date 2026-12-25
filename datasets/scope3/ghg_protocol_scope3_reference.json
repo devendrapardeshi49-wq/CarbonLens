@@ -1,0 +1,114 @@
+{
+  "source_file": "Corporate-Value-Chain-Accounting-Reporing-Standard_041613_2.pdf",
+  "standard_title": "GHG Protocol Corporate Value Chain (Scope 3) Accounting and Reporting Standard",
+  "publication_info": "April 2013 (PDF metadata 2013-04-16)",
+  "total_pages": 152,
+  "extracted_at": "2026-12-25T06:06:52.780074+00:00",
+  "scope_3_categories": [
+    {
+      "category": "Category 1",
+      "name": "Purchased goods and services",
+      "direction": "Upstream",
+      "implemented_in_carbonlens": true,
+      "note": "Partially implemented using invoice quantities & spend proxies"
+    },
+    {
+      "category": "Category 2",
+      "name": "Capital goods",
+      "direction": "Upstream",
+      "implemented_in_carbonlens": false,
+      "note": "Not yet implemented in CarbonLens"
+    },
+    {
+      "category": "Category 3",
+      "name": "Fuel- and energy-related activities (not in Scope 1 or 2)",
+      "direction": "Upstream",
+      "implemented_in_carbonlens": false,
+      "note": "Not yet implemented in CarbonLens"
+    },
+    {
+      "category": "Category 4",
+      "name": "Upstream transportation and distribution",
+      "direction": "Upstream",
+      "implemented_in_carbonlens": true,
+      "note": "Partially implemented for diesel road freight (tkm)"
+    },
+    {
+      "category": "Category 5",
+      "name": "Waste generated in operations",
+      "direction": "Upstream",
+      "implemented_in_carbonlens": false,
+      "note": "Not yet implemented in CarbonLens"
+    },
+    {
+      "category": "Category 6",
+      "name": "Business travel",
+      "direction": "Upstream",
+      "implemented_in_carbonlens": false,
+      "note": "Not yet implemented in CarbonLens"
+    },
+    {
+      "category": "Category 7",
+      "name": "Employee commuting",
+      "direction": "Upstream",
+      "implemented_in_carbonlens": false,
+      "note": "Not yet implemented in CarbonLens"
+    },
+    {
+      "category": "Category 8",
+      "name": "Upstream leased assets",
+      "direction": "Upstream",
+      "implemented_in_carbonlens": false,
+      "note": "Not yet implemented in CarbonLens"
+    },
+    {
+      "category": "Category 9",
+      "name": "Downstream transportation and distribution",
+      "direction": "Downstream",
+      "implemented_in_carbonlens": false,
+      "note": "Not yet implemented in CarbonLens"
+    },
+    {
+      "category": "Category 10",
+      "name": "Processing of sold products",
+      "direction": "Downstream",
+      "implemented_in_carbonlens": false,
+      "note": "Not yet implemented in CarbonLens"
+    },
+    {
+      "category": "Category 11",
+      "name": "Use of sold products",
+      "direction": "Downstream",
+      "implemented_in_carbonlens": false,
+      "note": "Not yet implemented in CarbonLens"
+    },
+    {
+      "category": "Category 12",
+      "name": "End-of-life treatment of sold products",
+      "direction": "Downstream",
+      "implemented_in_carbonlens": false,
+      "note": "Not yet implemented in CarbonLens"
+    },
+    {
+      "category": "Category 13",
+      "name": "Downstream leased assets",
+      "direction": "Downstream",
+      "implemented_in_carbonlens": false,
+      "note": "Not yet implemented in CarbonLens"
+    },
+    {
+      "category": "Category 14",
+      "name": "Franchises",
+      "direction": "Downstream",
+      "implemented_in_carbonlens": false,
+      "note": "Not yet implemented in CarbonLens"
+    },
+    {
+      "category": "Category 15",
+      "name": "Investments",
+      "direction": "Downstream",
+      "implemented_in_carbonlens": false,
+      "note": "Not yet implemented in CarbonLens"
+    }
+  ]
+}

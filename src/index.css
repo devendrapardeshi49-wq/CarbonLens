@@ -1,0 +1,131 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  /* Official CarbonLens Brand Tokens */
+  --cl-forest-green: #0b2f24;
+  --cl-deep-green: #155e3b;
+  --cl-teal: #00a676;
+  --cl-mint: #a7f3d0;
+  --cl-gold: #d4af37;
+  --cl-soft-cream: #f8faf7;
+  --cl-slate-dark: #1f2937;
+  --cl-steel-blue: #475569;
+  --cl-light-gray: #d1d5db;
+  --cl-warm-beige: #fff7e6;
+
+  /* Semantic surfaces */
+  --cl-surface: #ffffff;
+  --cl-surface-muted: #f2f5f1;
+  --cl-border: #d1d5db;
+  --cl-border-subtle: #e2e8e4;
+
+  /* Status tokens harmonized with brand palette */
+  --cl-success: #00a676;
+  --cl-success-bg: #ecfdf5;
+  --cl-warning: #b45309;
+  --cl-warning-bg: #fff7e6;
+  --cl-danger: #b91c1c;
+  --cl-danger-bg: #fef2f2;
+  --cl-info: #155e3b;
+  --cl-info-bg: #e6f7f1;
+
+  /* Spacing & radius */
+  --cl-radius-sm: 6px;
+  --cl-radius-md: 10px;
+  --cl-radius-lg: 14px;
+  --cl-radius-xl: 18px;
+}
+
+@layer base {
+  html {
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    color: var(--cl-slate-dark);
+    background-color: var(--cl-soft-cream);
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+    letter-spacing: -0.02em;
+  }
+
+  /* Custom refined scrollbar */
+  ::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+  ::-webkit-scrollbar-track {
+    background: var(--cl-soft-cream);
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #c5cfc9;
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #9aaea2;
+  }
+}
+
+@layer components {
+  .cl-card {
+    @apply bg-white border border-[#E2E8E4] rounded-[12px] shadow-card transition-shadow duration-200;
+  }
+  .cl-card-beige {
+    @apply bg-[#FFF7E6] border border-[#EFE1BE] rounded-[12px] shadow-card;
+  }
+  .cl-btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-[#155E3B] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#114D30] focus:outline-none focus:ring-2 focus:ring-[#00A676] focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+  .cl-btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-[#D1D5DB] bg-white px-4 py-2.5 text-sm font-semibold text-[#1F2937] transition-colors hover:bg-[#F2F5F1] focus:outline-none focus:ring-2 focus:ring-[#00A676] focus:ring-offset-2 disabled:opacity-50;
+  }
+  .cl-btn-teal {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-[#00A676] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#008E64] focus:outline-none focus:ring-2 focus:ring-[#A7F3D0] focus:ring-offset-2;
+  }
+  .cl-btn-ghost {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-[#475569] transition-colors hover:bg-[#EEF2EE] hover:text-[#0B2F24];
+  }
+  .cl-input {
+    @apply w-full rounded-lg border border-[#D1D5DB] bg-white px-3.5 py-2.5 text-sm text-[#1F2937] placeholder:text-[#94A3B8] transition-colors focus:border-[#00A676] focus:outline-none focus:ring-2 focus:ring-[#A7F3D0]/60;
+  }
+  .cl-label {
+    @apply block text-xs font-semibold uppercase tracking-wide text-[#475569] mb-1.5;
+  }
+  .cl-tabular {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Subtle fade-in for page transitions */
+@keyframes clFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.cl-fade-in {
+  animation: clFadeIn 220ms ease-out forwards;
+}
+
+/* Print layout for Carbon Reports & Supplier Passport */
+@media print {
+  body {
+    background: #ffffff !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-full {
+    margin: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+}

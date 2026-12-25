@@ -1,0 +1,24 @@
+# Dependencies & build artifacts
+node_modules/
+dist/
+tsconfig.tsbuildinfo
+backend/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Environment & secrets (never commit real credentials)
+.env
+backend/.env
+*.local
+
+# Local dev database & uploaded user files
+backend/data/carbonlens_db.json
+backend/data/*.tmp
+backend/data/uploads/
+backend/tests/.tmp_*/
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db

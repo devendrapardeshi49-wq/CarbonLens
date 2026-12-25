@@ -1,0 +1,147 @@
+{
+  "trained_at": "2026-12-25T06:07:04.552587+00:00",
+  "carbonlens_ml_version": "1.0.0",
+  "models": {
+    "anomaly_detection": {
+      "model_name": "Energy Consumption Anomaly Detector",
+      "version": "1.0.0",
+      "selected_algorithm": "IsolationForest",
+      "saved_path": "backend/ml/models/anomaly_detection/anomaly_model_v1.joblib",
+      "training_dataset": "datasets/synthetic_msme/synthetic_indian_msme_8000.csv (SYNTHETIC)",
+      "is_synthetic_evaluation": true,
+      "split_strategy": "Group split by business_id (75% train / 25% test \u2014 prevents leakage)",
+      "train_rows": 6000,
+      "test_rows": 2000,
+      "feature_cols": [
+        "kwh_per_tonne",
+        "diesel_per_tonne",
+        "elec_ratio_vs_prev",
+        "kwh_intensity_ratio"
+      ],
+      "comparison": {
+        "IsolationForest": {
+          "precision": 0.8169,
+          "recall": 0.8,
+          "f1_score": 0.8084,
+          "confusion_matrix": [
+            [
+              1829,
+              26
+            ],
+            [
+              29,
+              116
+            ]
+          ]
+        },
+        "LocalOutlierFactor": {
+          "precision": 0.3462,
+          "recall": 0.3103,
+          "f1_score": 0.3273,
+          "confusion_matrix": [
+            [
+              1770,
+              85
+            ],
+            [
+              100,
+              45
+            ]
+          ]
+        }
+      },
+      "selected_metrics": {
+        "precision": 0.8169,
+        "recall": 0.8,
+        "f1_score": 0.8084,
+        "confusion_matrix": [
+          [
+            1829,
+            26
+          ],
+          [
+            29,
+            116
+          ]
+        ]
+      },
+      "unsupervised_uci_steel_check": {
+        "dataset": "datasets/processed/steel_daily_aggregated.csv (REAL)",
+        "days_analyzed": 365,
+        "flagged_days_at_5pct": 19,
+        "limitation": "UCI Steel has NO ground-truth anomaly labels, so Precision/Recall/F1 cannot be computed on it; flagged days require engineer review."
+      },
+      "limitations": [
+        "Precision/Recall/F1 are computed on SYNTHETIC injected anomalies \u2014 NOT real MSME audit logs.",
+        "Uses intensity features (kWh/tonne, ratio vs prev month) so large efficient factories are not blindly flagged.",
+        "Anomalies always recommend manual review rather than automatic inefficiency labels."
+      ]
+    },
+    "energy_forecasting": {
+      "model_name": "Energy Consumption Forecaster (Next-Day Plant Load)",
+      "version": "1.0.0",
+      "selected_algorithm": "LinearRegression",
+      "saved_path": "backend/ml/models/energy_forecasting/forecast_model_v1.joblib",
+      "training_dataset": "datasets/processed/steel_daily_aggregated.csv (REAL UCI Steel 2018)",
+      "is_synthetic_evaluation": false,
+      "split_strategy": "Strict chronological 80% train / 20% test (no random shuffle)",
+      "train_rows": 286,
+      "test_rows": 72,
+      "feature_cols": [
+        "lag_1d_kwh",
+        "lag_7d_kwh",
+        "rolling_7d_mean_kwh",
+        "rolling_7d_std_kwh",
+        "is_weekend",
+        "day_of_week",
+        "month"
+      ],
+      "comparison": {
+        "LinearRegression": {
+          "MAE_kwh": 611.39,
+          "RMSE_kwh": 806.74,
+          "R2": 0.5816
+        },
+        "RandomForestRegressor": {
+          "MAE_kwh": 651.61,
+          "RMSE_kwh": 864.87,
+          "R2": 0.5191
+        },
+        "GradientBoostingRegressor": {
+          "MAE_kwh": 770.85,
+          "RMSE_kwh": 1017.49,
+          "R2": 0.3344
+        }
+      },
+      "selected_metrics": {
+        "MAE_kwh": 611.39,
+        "RMSE_kwh": 806.74,
+        "R2": 0.5816
+      },
+      "limitations": [
+        "Trained on 2018 Korean steel-plant daily load (358 usable days) \u2014 NOT Indian MSME tariff/seasonal data.",
+        "Requires >= 7 prior periods for lag features; forecasts degrade when historical data is sparse.",
+        "Does NOT substitute for metered utility bills in Scope 2 carbon accounting."
+      ]
+    },
+    "missing_purchase_data": {
+      "model_name": "Missing Purchase Data Detector",
+      "version": "1.0.0",
+      "selected_algorithm": "Deterministic Validation Rules (no speculative ML)",
+      "status": "active"
+    },
+    "duplicate_detection": {
+      "model_name": "Duplicate Transaction Detector",
+      "version": "1.0.0",
+      "selected_algorithm": "Hybrid Exact Invoice Normalization + Difflib Fuzzy Matching",
+      "status": "active"
+    },
+    "carbon_trust_score": {
+      "model_name": "Carbon Trust Score (CTS)",
+      "version": "1.0.0",
+      "selected_algorithm": "Explainable 4-pillar Deterministic Scoring (0\u2013100)",
+      "disclaimer": "Measures data quality & confidence ONLY, not third-party certification.",
+      "status": "active"
+    }
+  }
+}
