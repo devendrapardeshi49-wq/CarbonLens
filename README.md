@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # CarbonLens — Measure. Trust. Reduce.
 
 **AI-Powered Carbon Intelligence Platform for Indian MSMEs**  
@@ -56,3 +57,7 @@ npx.cmd tsc --noEmit; npm.cmd run build
 - [MODEL_DOCUMENTATION.md](MODEL_DOCUMENTATION.md)
 - [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md)
 - [TEST_REPORT.md](TEST_REPORT.md)
+=======
+# CarbonLens
+AI-powered MSME Carbon Intelligence &amp; ROI Platform
+>>>>>>> 7aaa6598e419b204486a9ef2077c7371c4716c9f
