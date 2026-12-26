@@ -15,6 +15,8 @@ import { Badge, PageHeader } from '../components/ui/Badges';
 export const SupplierPassportPage: React.FC = () => {
   const {
     business,
+    user,
+    isDemoAccount,
     totals,
     trustScore,
     documents,
@@ -24,7 +26,8 @@ export const SupplierPassportPage: React.FC = () => {
     addPassportPermission,
     notify,
   } = useCarbonLens();
-  const businessId = business.businessId || 'BIZ-SG-FORGE-001';
+  const businessId = business.businessId || user?.business_id || '';
+  const canCallApi = Boolean(backendHealth && user && !isDemoAccount && businessId);
 
   const [buyerName, setBuyerName] = useState('');
   const [buyerSector, setBuyerSector] = useState('');
@@ -33,14 +36,14 @@ export const SupplierPassportPage: React.FC = () => {
   const [previewPassport, setPreviewPassport] = useState<PassportPayloadDto | null>(null);
 
   const loadShares = useCallback(async () => {
-    if (!backendHealth) return;
+    if (!canCallApi) return;
     try {
       const res = await apiListPassportShares(businessId);
       setBackendShares(res.shares);
     } catch {
       // keep empty if business not registered on backend yet
     }
-  }, [backendHealth, businessId]);
+  }, [canCallApi, businessId]);
 
   useEffect(() => {
     setBackendShares([]);
@@ -58,7 +61,7 @@ export const SupplierPassportPage: React.FC = () => {
   const handleGrant = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!buyerName.trim()) return;
-    if (backendHealth) {
+    if (canCallApi) {
       try {
         await apiCreatePassportShare({
           business_id: businessId,

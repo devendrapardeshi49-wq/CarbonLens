@@ -36,6 +36,8 @@ const SCOPE_COLORS = ['#0B2F24', '#00A676', '#D4AF37'];
 export const DashboardPage: React.FC = () => {
   const {
     business,
+    user,
+    isDemoAccount,
     totals,
     trustScore,
     monthlyMetrics,
@@ -48,12 +50,12 @@ export const DashboardPage: React.FC = () => {
     runFullDemoFlow,
   } = useCarbonLens();
   const navigate = useNavigate();
-  const businessId = business.businessId || 'BIZ-SG-FORGE-001';
+  const businessId = business.businessId || user?.business_id || '';
   const [backendActions, setBackendActions] = useState<ActionItemDto[] | null>(null);
 
   useEffect(() => {
     setBackendActions(null);
-    if (!backendHealth) return;
+    if (!backendHealth || !user || isDemoAccount || !businessId) return;
     let active = true;
     apiListActions(businessId)
       .then((res) => {
@@ -63,7 +65,7 @@ export const DashboardPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [backendHealth, businessId]);
+  }, [backendHealth, user, isDemoAccount, businessId]);
 
   const scopeData = [
     { name: 'Scope 1', value: Number((totals.scope1Kg / 1000).toFixed(2)) },
@@ -123,8 +125,8 @@ export const DashboardPage: React.FC = () => {
 
   const openTotalBreakdown = () => {
     openCalcDrawer({
-      title: 'Annual Carbon Footprint Breakdown',
-      subtitle: `${business.businessName} · Unified Scope 1 + 2 + invoice-derived Scope 3`,
+      title: 'Monthly Carbon Footprint Breakdown',
+      subtitle: `${business.businessName}${isDemoAccount ? ' [DEMO DATA]' : ''} · Unified Scope 1 + 2 + invoice-derived Scope 3`,
       totalKg: totals.totalKg,
       displayUnit: 't',
       lines: emissions.map((e) => ({
@@ -144,12 +146,22 @@ export const DashboardPage: React.FC = () => {
     });
   };
 
+  const monthlyElecKg = business.monthlyElectricityKwh * 0.675;
+  const effectiveOrderCount =
+    (business.monthlyOrders ?? 0) > 0 ? business.monthlyOrders! : orders.length;
+  const avgCarbonPerOrderKg =
+    effectiveOrderCount > 0 ? totals.totalKg / effectiveOrderCount : null;
+  const carbonPerUnitKg =
+    business.productionOutputMonthly > 0
+      ? totals.totalKg / business.productionOutputMonthly
+      : null;
+
   return (
     <div>
       <PageHeader
         title="Executive Dashboard"
-        subtitle={`Live unified totals for ${business.businessName}${energyIntensity ? ` · Energy intensity: ${energyIntensity} kWh/${business.productionUnit}` : ''} — synced across documents, Scope 3 invoices, charts & reports.`}
-        badge={business.reportingPeriod || 'FY 2026–27'}
+        subtitle={`Live unified totals for ${business.businessName || 'your business'}${energyIntensity ? ` · Energy intensity: ${energyIntensity} kWh/${business.productionUnit}` : ''} — synced across your saved records, documents & reports.`}
+        badge={isDemoAccount ? 'DEMO DATA' : (business.reportingPeriod || 'FY 2026–27')}
         actions={
           <>
             <button onClick={openTotalBreakdown} className="cl-btn-secondary text-xs">
@@ -171,14 +183,14 @@ export const DashboardPage: React.FC = () => {
       {/* Focused 3-Card Top Row (cleaner above the fold) */}
       <div className="grid gap-4 sm:grid-cols-3 mb-6">
         <StatCard
-          label="Total Annual Footprint"
-          value={`${totals.totalTonnes.toFixed(1)} tCO₂e`}
+          label="Total Monthly Footprint"
+          value={`${totals.totalTonnes.toFixed(2)} tCO₂e`}
           trend={`${totals.unverifiedSharePct}% unverified proxy`}
           trendPositive={totals.unverifiedSharePct < 30}
           subtext={`${totals.duplicateBlockedCount} dup blocked`}
           icon={<TrendingDown className="h-5 w-5" />}
           accent="forest"
-          tooltip="Scope 1 + Scope 2 + invoice-derived Scope 3 (duplicates excluded)."
+          tooltip="Monthly Scope 1 + Scope 2 + invoice-derived Scope 3 (duplicates excluded)."
           onClick={openTotalBreakdown}
         />
         <StatCard
@@ -203,6 +215,47 @@ export const DashboardPage: React.FC = () => {
           tooltip="Includes separated APFC tariff savings (negligible CO₂ cut)."
           onClick={() => navigate('/roi-engine')}
         />
+      </div>
+
+      {/* Live Electricity, Carbon per Order & Carbon per Unit (strictly separated, zero-safe) */}
+      <div className="grid gap-4 sm:grid-cols-3 mb-6">
+        <div className="cl-card p-4">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-[#475569]">
+            Monthly Electricity Emissions
+          </div>
+          <div className="mt-1 font-display text-2xl font-bold text-[#0B2F24] cl-tabular">
+            {business.monthlyElectricityKwh > 0 ? `${formatNumber(monthlyElecKg, 1)} kg CO₂e` : 'Missing kWh'}
+          </div>
+          <div className="mt-0.5 text-[11px] text-[#64748B]">
+            {formatNumber(business.monthlyElectricityKwh, 0)} kWh × 0.675 kgCO₂e/kWh (CEA v22.0)
+          </div>
+        </div>
+        <div className="cl-card p-4">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-[#475569]">
+            Carbon per Order
+          </div>
+          <div className="mt-1 font-display text-2xl font-bold text-[#00A676] cl-tabular">
+            {avgCarbonPerOrderKg !== null ? `${formatNumber(avgCarbonPerOrderKg, 2)} kg CO₂e` : 'No orders yet'}
+          </div>
+          <div className="mt-0.5 text-[11px] text-[#64748B]">
+            {effectiveOrderCount > 0
+              ? `${formatNumber(totals.totalKg, 1)} kg ÷ ${effectiveOrderCount.toLocaleString('en-IN')} valid orders`
+              : 'Create an order or enter monthly orders to calculate.'}
+          </div>
+        </div>
+        <div className="cl-card p-4">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-[#475569]">
+            Carbon per Unit (Production)
+          </div>
+          <div className="mt-1 font-display text-2xl font-bold text-[#155E3B] cl-tabular">
+            {carbonPerUnitKg !== null ? `${formatNumber(carbonPerUnitKg, 2)} kg / ${business.productionUnit}` : 'Missing output'}
+          </div>
+          <div className="mt-0.5 text-[11px] text-[#64748B]">
+            {business.productionOutputMonthly > 0
+              ? `${formatNumber(totals.totalKg, 1)} kg ÷ ${formatNumber(business.productionOutputMonthly, 0)} ${business.productionUnit}`
+              : 'Add monthly production output in Business Profile.'}
+          </div>
+        </div>
       </div>
 
       {/* Primary Charts Row — Large Readable Labels, Zero Truncation */}

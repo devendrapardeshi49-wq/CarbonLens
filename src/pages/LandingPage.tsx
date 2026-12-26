@@ -27,11 +27,11 @@ const WORKFLOW_STEPS = [
 
 export const LandingPage: React.FC = () => {
   const navigate = useNavigate();
-  const { trustScore, orders, loginDemo, runFullDemoFlow } = useCarbonLens();
+  const { trustScore, orders, enterDemoAccount, runFullDemoFlow } = useCarbonLens();
   const sampleOrder = orders[0];
 
   const handleLoadDemo = () => {
-    loginDemo();
+    enterDemoAccount();
     runFullDemoFlow();
     navigate('/order-carbon');
   };

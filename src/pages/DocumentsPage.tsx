@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCarbonLens } from '../context/CarbonLensContext';
-import { DocumentCategory, DocumentRecord, ExtractedField } from '../types';
+import { DocumentCategory, DocumentRecord, ExtractedField, ExtractionMethod } from '../types';
 import { Badge, PageHeader, QualityTierBadge } from '../components/ui/Badges';
 import { extractDocument } from '../services/documentExtractor';
 import { apiReviewDocument, apiUploadDocument } from '../services/api';
@@ -58,6 +58,40 @@ export const DocumentsPage: React.FC = () => {
   const filteredDocs =
     filterCat === 'all' ? documents : documents.filter((d) => d.category === filterCat);
 
+  const handleManualElectricityEntry = () => {
+    const todayPeriod = new Date().toISOString().slice(0, 7);
+    const manualDoc: DocumentRecord = {
+      id: `doc-manual-${Date.now()}`,
+      fileName: `Manual_Electricity_Bill_${todayPeriod}.manual`,
+      fileSizeKb: 0,
+      fileType: 'manual/entry',
+      category: 'electricity_bill',
+      uploadedAt: new Date().toISOString().slice(0, 10),
+      reportingPeriod: todayPeriod,
+      vendorName: '',
+      invoiceNumber: '',
+      amountInr: 0,
+      quantity: undefined,
+      unit: 'kWh',
+      classifiedFactorId: 'ef-cea-v22',
+      extractionMethod: 'manual',
+      status: 'needs_review',
+      qualityTier: 'primary',
+      ocrNote: 'Manual entry created — fill units (kWh), amount (₹), and billing month, then click Confirm & Verify.',
+      extractedFields: [
+        { key: 'vendor_name', label: 'Supplier / Utility', value: '', confidence: 100, required: true, missing: true },
+        { key: 'invoice_number', label: 'Invoice / Bill No.', value: '', confidence: 100, required: true, missing: true },
+        { key: 'reporting_period', label: 'Billing Month (YYYY-MM)', value: todayPeriod, confidence: 100, required: true, missing: false },
+        { key: 'quantity', label: 'Units Consumed (kWh)', value: '', confidence: 100, required: true, missing: true },
+        { key: 'unit', label: 'Unit of Measurement', value: 'kWh', confidence: 100, required: true, missing: false },
+        { key: 'amount_inr', label: 'Amount (INR)', value: '', confidence: 100, required: true, missing: true },
+      ],
+    };
+    addDocument(manualDoc);
+    openDoc(manualDoc);
+    notify('info', 'Manual electricity entry added', 'Marked "Manual". Confirm values to feed Carbon per Order & Trust Score.');
+  };
+
   const handleFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     const file = files[0];
@@ -70,25 +104,125 @@ export const DocumentsPage: React.FC = () => {
     setProgress({ pct: 5, stage: 'Preparing document...' });
 
     try {
-      // Save real file to FastAPI persistent storage if backend is running
       let backendDocId: string | undefined;
+      let backendUp: Awaited<ReturnType<typeof apiUploadDocument>> | null = null;
       if (backendHealth) {
         try {
-          setProgress({ pct: 12, stage: 'Uploading raw file to FastAPI storage...' });
-          const up = await apiUploadDocument(file, uploadCategory);
-          backendDocId = String(up.document.id || '');
+          setProgress({
+            pct: 18,
+            stage:
+              uploadCategory === 'electricity_bill' && backendHealth.ocr?.vision_api_configured
+                ? `Extracting via server Vision API (${backendHealth.ocr.vision_provider})...`
+                : 'Uploading file to FastAPI storage & running OCR...',
+          });
+          backendUp = await apiUploadDocument(file, uploadCategory);
+          backendDocId = String(backendUp.document.id || '');
         } catch (upErr) {
           notify(
             'warning',
-            'Backend upload skipped',
-            upErr instanceof Error ? upErr.message : 'Continuing with in-browser extraction.'
+            'Server extraction unavailable',
+            upErr instanceof Error ? upErr.message : 'Falling back to local extraction / manual entry.'
           );
         }
       }
 
-      const result = await extractDocument(file, uploadCategory, (pct, stage) => {
-        setProgress({ pct, stage });
-      });
+      const previewUrl = file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined;
+      const bDoc = backendUp?.document as Record<string, unknown> | undefined;
+      const bExt = backendUp?.extracted_record as Record<string, unknown> | undefined;
+      const bMethod = String(bDoc?.extraction_method || '');
+      const bHasServerVision = bMethod === 'vision_api_gemini' || bMethod === 'vision_api_openai';
+
+      // Prefer server-side Vision API result for electricity bills when present
+      if (uploadCategory === 'electricity_bill' && bHasServerVision && bDoc && bExt) {
+        const bFields = (Array.isArray(bExt.fields) ? bExt.fields : []) as ExtractedField[];
+        const invNo = bDoc.invoice_number ? String(bDoc.invoice_number) : undefined;
+        const isDuplicate = Boolean(backendUp?.duplicate_detected) || !!(
+          invNo &&
+          documents.some((d) => d.invoiceNumber && d.invoiceNumber.trim().toUpperCase() === invNo.trim().toUpperCase())
+        );
+
+        const visionDoc: DocumentRecord = {
+          id: backendDocId || `doc-${Date.now()}`,
+          fileName: file.name,
+          fileSizeKb: Math.max(1, Math.round(file.size / 1024)),
+          fileType: file.type || 'application/octet-stream',
+          category: 'electricity_bill',
+          uploadedAt: new Date().toISOString().slice(0, 10),
+          reportingPeriod: String(bDoc.reporting_period || ''),
+          vendorName: String(bDoc.vendor_name || ''),
+          invoiceNumber: invNo,
+          amountInr: Number(bDoc.amount_inr || 0),
+          quantity: bDoc.quantity !== null && bDoc.quantity !== undefined ? Number(bDoc.quantity) : undefined,
+          unit: String(bDoc.unit || 'kWh'),
+          classifiedFactorId: 'ef-cea-v22',
+          extractionMethod: bMethod as ExtractionMethod,
+          rawTextSnippet: String(bExt.raw_text_snippet || ''),
+          // ALWAYS require explicit user confirmation before feeding Carbon per Order & CTS!
+          status: isDuplicate ? 'duplicate_flagged' : 'needs_review',
+          qualityTier: 'primary',
+          ocrNote: isDuplicate
+            ? `BLOCKED duplicate bill ${invNo}. Excluded from totals.`
+            : `Extracted via server ${bMethod === 'vision_api_gemini' ? 'Gemini Vision' : 'OpenAI Vision'} API. Edit & confirm values before they feed Carbon per Order and Trust Score.`,
+          extractedFields: bFields,
+          previewUrl,
+        };
+        addDocument(visionDoc);
+        openDoc(visionDoc);
+        notify(
+          isDuplicate ? 'error' : 'info',
+          isDuplicate ? 'Duplicate blocked' : 'Review & confirm extracted values',
+          'Only confirmed electricity bills feed Carbon per Order and Trust Score.'
+        );
+        return;
+      }
+
+      // Fallback: client-side extraction (pdf.js / Tesseract.js)
+      let result: Awaited<ReturnType<typeof extractDocument>> | null = null;
+      try {
+        result = await extractDocument(file, uploadCategory, (pct, stage) => {
+          setProgress({ pct, stage });
+        });
+      } catch {
+        result = null;
+      }
+
+      // If extraction failed completely on an electricity bill, open Manual entry record cleanly
+      if (!result && uploadCategory === 'electricity_bill') {
+        const todayPeriod = new Date().toISOString().slice(0, 7);
+        const manualFallback: DocumentRecord = {
+          id: backendDocId || `doc-manual-${Date.now()}`,
+          fileName: file.name,
+          fileSizeKb: Math.max(1, Math.round(file.size / 1024)),
+          fileType: file.type || 'application/octet-stream',
+          category: 'electricity_bill',
+          uploadedAt: new Date().toISOString().slice(0, 10),
+          reportingPeriod: todayPeriod,
+          vendorName: '',
+          invoiceNumber: '',
+          amountInr: 0,
+          quantity: undefined,
+          unit: 'kWh',
+          classifiedFactorId: 'ef-cea-v22',
+          extractionMethod: 'manual',
+          status: 'needs_review',
+          qualityTier: 'primary',
+          ocrNote: 'Automated extraction failed — enter units (kWh), amount (₹), and billing month manually. Marked as "Manual".',
+          extractedFields: [
+            { key: 'vendor_name', label: 'Supplier / Utility', value: '', confidence: 0, required: true, missing: true },
+            { key: 'invoice_number', label: 'Invoice / Bill No.', value: '', confidence: 0, required: true, missing: true },
+            { key: 'reporting_period', label: 'Billing Month (YYYY-MM)', value: todayPeriod, confidence: 0, required: true, missing: false },
+            { key: 'quantity', label: 'Units Consumed (kWh)', value: '', confidence: 0, required: true, missing: true },
+            { key: 'unit', label: 'Unit of Measurement', value: 'kWh', confidence: 0, required: true, missing: false },
+            { key: 'amount_inr', label: 'Amount (INR)', value: '', confidence: 0, required: true, missing: true },
+          ],
+          previewUrl,
+        };
+        addDocument(manualFallback);
+        openDoc(manualFallback);
+        notify('warning', 'Extraction failed — Manual mode', 'Enter bill values manually and click Confirm & Verify.');
+        return;
+      }
+      if (!result) throw new Error('Could not read this file.');
 
       const isDuplicate = !!(
         result.invoiceNumber &&
@@ -99,7 +233,9 @@ export const DocumentsPage: React.FC = () => {
         )
       );
       const hasMissing = result.extractedFields.some((f) => f.required && (f.missing || !f.value));
-      const previewUrl = file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined;
+      // Electricity bills ALWAYS wait for user confirmation before entering Carbon per Order / CTS
+      const requireConfirmation = uploadCategory === 'electricity_bill';
+      const failedElecQty = requireConfirmation && (!result.quantity || result.quantity <= 0);
 
       const newDoc: DocumentRecord = {
         id: backendDocId || `doc-${Date.now()}`,
@@ -119,16 +255,20 @@ export const DocumentsPage: React.FC = () => {
         classifiedFactorId: result.classifiedFactorId,
         classifierConfidence: result.classifierConfidence,
         classifierNeedsReview: result.classifierNeedsReview,
-        extractionMethod: result.extractionMethod,
+        extractionMethod: failedElecQty ? 'manual' : result.extractionMethod,
         rawTextSnippet: result.rawTextSnippet,
         status: isDuplicate
           ? 'duplicate_flagged'
-          : hasMissing || result.classifierNeedsReview
+          : requireConfirmation || hasMissing || result.classifierNeedsReview
           ? 'needs_review'
           : 'processed',
         qualityTier: result.qualityTier,
         ocrNote: isDuplicate
-          ? `BLOCKED duplicate invoice ${result.invoiceNumber}. Excluded from Scope 3 totals.`
+          ? `BLOCKED duplicate invoice ${result.invoiceNumber}. Excluded from totals.`
+          : failedElecQty
+          ? 'Could not detect kWh units — please enter manually and confirm (marked "Manual").'
+          : requireConfirmation
+          ? `${result.ocrNote} Edit & click Confirm & Verify before it feeds Carbon per Order and Trust Score.`
           : result.ocrNote,
         extractedFields: result.extractedFields,
         previewUrl,
@@ -137,23 +277,25 @@ export const DocumentsPage: React.FC = () => {
       addDocument(newDoc);
       openDoc(newDoc);
       notify(
-        isDuplicate ? 'error' : hasMissing || result.classifierNeedsReview ? 'warning' : 'success',
+        isDuplicate ? 'error' : requireConfirmation || hasMissing || result.classifierNeedsReview ? 'warning' : 'success',
         isDuplicate
           ? 'Duplicate blocked from totals'
-          : hasMissing || result.classifierNeedsReview
-          ? 'Extraction complete — Review required'
+          : failedElecQty
+          ? 'Manual entry required'
+          : requireConfirmation
+          ? 'Confirm extracted bill values'
           : 'Real extraction complete',
-        result.extractionMethod === 'pdf_text'
-          ? 'Extracted using pdf.js text parser.'
-          : result.extractionMethod === 'image_ocr'
-          ? 'Extracted using Tesseract.js OCR.'
+        failedElecQty
+          ? 'Marked "Manual". Fill kWh, amount & billing month, then confirm.'
+          : requireConfirmation
+          ? 'Only confirmed electricity bills feed Carbon per Order and Trust Score.'
           : `${file.name} parsed and classified.`
       );
     } catch (err) {
       notify(
         'error',
         'Extraction failed',
-        err instanceof Error ? err.message : 'Could not read this file in the browser.'
+        err instanceof Error ? err.message : 'Could not read this file.'
       );
     } finally {
       setIsProcessing(false);
@@ -186,22 +328,32 @@ export const DocumentsPage: React.FC = () => {
 
     const qtyField = updatedFields.find((f) => f.key === 'quantity' || f.key === 'units_kwh');
     const unitField = updatedFields.find((f) => f.key === 'unit');
-    const amtField = updatedFields.find((f) => f.key === 'net_amount');
-    const invField = updatedFields.find((f) => f.key === 'invoice_no');
-    const vendorField = updatedFields.find((f) => f.key === 'vendor' || f.key === 'discom');
+    const amtField = updatedFields.find((f) => f.key === 'net_amount' || f.key === 'amount_inr');
+    const invField = updatedFields.find((f) => f.key === 'invoice_no' || f.key === 'invoice_number');
+    const vendorField = updatedFields.find((f) => f.key === 'vendor' || f.key === 'discom' || f.key === 'vendor_name');
+    const periodField = updatedFields.find((f) => f.key === 'billing_period' || f.key === 'reporting_period');
 
     const stillMissing = updatedFields.some((f) => f.required && (f.missing || !f.value.trim()));
     const parsedQty = qtyField?.value ? Number(qtyField.value) : selectedDoc.quantity;
+    const wasManual = selectedDoc.extractionMethod === 'manual';
+
+    const nextVendor = vendorField?.value || selectedDoc.vendorName;
+    const nextInv = invField?.value || selectedDoc.invoiceNumber;
+    const nextAmt = amtField?.value ? Number(amtField.value) : selectedDoc.amountInr;
+    const nextUnit = unitField?.value || selectedDoc.unit;
+    const nextPeriod = periodField?.value || selectedDoc.reportingPeriod;
 
     updateDocument(selectedDoc.id, {
       extractedFields: updatedFields,
-      vendorName: vendorField?.value || selectedDoc.vendorName,
-      invoiceNumber: invField?.value || selectedDoc.invoiceNumber,
-      amountInr: amtField?.value ? Number(amtField.value) : selectedDoc.amountInr,
+      vendorName: nextVendor,
+      invoiceNumber: nextInv,
+      reportingPeriod: nextPeriod,
+      amountInr: nextAmt,
       quantity: Number.isFinite(parsedQty) ? parsedQty : selectedDoc.quantity,
-      unit: unitField?.value || selectedDoc.unit,
+      unit: nextUnit,
       classifiedFactorId: editedFactorId || selectedDoc.classifiedFactorId,
       classifierNeedsReview: false,
+      extractionMethod: wasManual ? 'manual' : selectedDoc.extractionMethod,
       status: stillMissing ? 'needs_review' : 'processed',
       qualityTier:
         selectedDoc.category === 'purchase_invoice' && parsedQty
@@ -209,13 +361,30 @@ export const DocumentsPage: React.FC = () => {
           : selectedDoc.qualityTier,
       ocrNote: stillMissing
         ? selectedDoc.ocrNote
-        : 'Manual edits saved & verified. Scope 3 and Carbon Trust Score recalculated.',
+        : wasManual
+        ? 'Manual entry confirmed & verified. Synced with Carbon per Order and Carbon Trust Score.'
+        : 'Confirmed & verified. Synced with Carbon per Order, Scope 3, and Carbon Trust Score.',
     });
 
+    if (backendHealth && !selectedDoc.id.startsWith('doc-manual-')) {
+      apiReviewDocument(selectedDoc.id, {
+        review_status: stillMissing ? 'needs_manual_review' : 'approved',
+        vendor_name: nextVendor,
+        invoice_number: nextInv,
+        reporting_period: nextPeriod,
+        amount_inr: Number.isFinite(nextAmt) ? nextAmt : 0,
+        quantity: Number.isFinite(parsedQty) ? parsedQty : selectedDoc.quantity,
+        unit: nextUnit,
+        emission_factor_id: editedFactorId || selectedDoc.classifiedFactorId,
+      }).catch(() => {});
+    }
+
     notify(
-      'success',
-      'Document corrections saved',
-      stillMissing ? 'Some required fields are still blank.' : 'Document verified & synced with Scope 3 totals.'
+      stillMissing ? 'warning' : 'success',
+      stillMissing ? 'Some required fields missing' : 'Confirmed & verified',
+      stillMissing
+        ? 'Fill all required fields before this bill feeds calculations.'
+        : 'Confirmed values now feed Carbon per Order and Carbon Trust Score.'
     );
   };
 
@@ -223,8 +392,13 @@ export const DocumentsPage: React.FC = () => {
     <div>
       <PageHeader
         title="Document Intelligence"
-        subtitle="Real browser extraction powered by pdf.js (PDF text layer) and Tesseract.js (image OCR). Purchase invoices automatically feed Scope 3 totals; duplicates are blocked."
-        badge="pdf.js + Tesseract.js"
+        subtitle="Real electricity bill extraction via server-side Vision API (Gemini/OpenAI — keys kept strictly on the server), pdf.js, and Tesseract.js OCR. Only confirmed values feed Carbon per Order and Trust Score."
+        badge={backendHealth?.ocr?.vision_api_configured ? `Vision API: ${backendHealth.ocr.vision_provider}` : 'pdf.js + Tesseract.js'}
+        actions={
+          <button onClick={handleManualElectricityEntry} className="cl-btn-secondary text-xs">
+            + Manual Electricity Bill
+          </button>
+        }
       />
 
       {/* Upload Dropzone */}
@@ -374,9 +548,15 @@ export const DocumentsPage: React.FC = () => {
             {filteredDocs.map((doc) => {
               const active = doc.id === selectedDocId;
               const methodText =
-                doc.extractionMethod === 'pdf_text'
-                  ? 'pdf.js'
-                  : doc.extractionMethod === 'image_ocr'
+                doc.extractionMethod === 'vision_api_gemini'
+                  ? 'Gemini Vision'
+                  : doc.extractionMethod === 'vision_api_openai'
+                  ? 'OpenAI Vision'
+                  : doc.extractionMethod === 'manual'
+                  ? 'Manual'
+                  : doc.extractionMethod === 'pdf_text' || doc.extractionMethod === 'pypdf_text'
+                  ? 'pdf.js / pypdf'
+                  : doc.extractionMethod === 'image_ocr' || doc.extractionMethod === 'pytesseract_ocr'
                   ? 'Tesseract OCR'
                   : doc.extractionMethod === 'csv_text'
                   ? 'CSV/Text'
@@ -419,7 +599,7 @@ export const DocumentsPage: React.FC = () => {
                             </Badge>
                           )}
                           <QualityTierBadge tier={doc.qualityTier} />
-                          <Badge variant="slate">{methodText}</Badge>
+                          <Badge variant={doc.extractionMethod === 'manual' ? 'amber' : 'slate'}>{methodText}</Badge>
                           {doc.classifierConfidence !== undefined && (
                             <Badge variant={doc.classifierNeedsReview ? 'amber' : 'mint'}>
                               ML {doc.classifierConfidence}%
@@ -620,20 +800,10 @@ export const DocumentsPage: React.FC = () => {
                   </button>
                 </div>
                 <button
-                  onClick={async () => {
-                    saveCorrections();
-                    if (backendHealth) {
-                      apiReviewDocument(selectedDoc.id, {
-                        review_status: 'approved',
-                        quantity: editedFields['quantity'] ? Number(editedFields['quantity']) : selectedDoc.quantity,
-                        unit: editedFields['unit'] || selectedDoc.unit,
-                        emission_factor_id: editedFactorId || selectedDoc.classifiedFactorId,
-                      }).catch(() => {});
-                    }
-                  }}
+                  onClick={saveCorrections}
                   className="cl-btn-primary text-xs"
                 >
-                  <Save className="h-3.5 w-3.5" /> Approve &amp; Verify
+                  <Save className="h-3.5 w-3.5" /> Confirm &amp; Verify
                 </button>
               </div>
             </div>

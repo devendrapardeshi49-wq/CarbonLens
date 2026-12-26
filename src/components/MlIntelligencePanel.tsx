@@ -22,7 +22,8 @@ import {
 import { Badge } from './ui/Badges';
 
 export const MlIntelligencePanel: React.FC = () => {
-  const { backendHealth, monthlyMetrics, business, documents, notify } = useCarbonLens();
+  const { backendHealth, user, isDemoAccount, monthlyMetrics, business, documents, notify } = useCarbonLens();
+  const canCallApi = Boolean(backendHealth && user && !isDemoAccount);
   const [registry, setRegistry] = useState<MlRegistryResponse | null>(null);
   const [anomaly, setAnomaly] = useState<MlAnomalyResponse | null>(null);
   const [forecast, setForecast] = useState<MlForecastResponse | null>(null);
@@ -30,7 +31,7 @@ export const MlIntelligencePanel: React.FC = () => {
   const [loading, setLoading] = useState(false);
 
   const loadMl = async () => {
-    if (!backendHealth) return;
+    if (!canCallApi || monthlyMetrics.length === 0) return;
     setLoading(true);
     try {
       const [regRes, anomRes, fcstRes, dupRes] = await Promise.all([
@@ -74,13 +75,27 @@ export const MlIntelligencePanel: React.FC = () => {
   };
 
   useEffect(() => {
-    if (backendHealth) {
+    if (canCallApi) {
       loadMl();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [backendHealth, documents.length]);
+  }, [canCallApi, documents.length]);
 
-  if (!backendHealth) {
+  if (isDemoAccount) {
+    return (
+      <div className="cl-card mt-6 p-5 border-[#EFE1BE] bg-[#FFF7E6]/60">
+        <div className="flex items-center gap-2 text-sm font-bold text-[#0B2F24]">
+          <Brain className="h-4 w-4 text-[#B45309]" />
+          Demo Mode — Live ML Backend Disabled
+        </div>
+        <p className="mt-1 text-xs text-[#475569]">
+          Sign in to a real business account to run live authenticated IsolationForest anomaly detection, forecasting, and duplicate detection against your saved records.
+        </p>
+      </div>
+    );
+  }
+
+  if (!canCallApi) {
     return (
       <div className="cl-card mt-6 p-5 border-[#EFE1BE] bg-[#FFF7E6]/60">
         <div className="flex items-center gap-2 text-sm font-bold text-[#0B2F24]">

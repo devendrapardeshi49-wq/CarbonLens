@@ -9,14 +9,22 @@ __pycache__/
 
 # Environment & secrets (never commit real credentials)
 .env
+.env.*
+!.env.example
 backend/.env
+backend/.env.*
+!backend/.env.example
 *.local
 
-# Local dev database & uploaded user files
+# Local dev database, dev JWT secret & uploaded user/test documents
+backend/data/
+backend/data/.jwt_dev_secret
 backend/data/carbonlens_db.json
 backend/data/*.tmp
 backend/data/uploads/
 backend/tests/.tmp_*/
+ele bill.jpeg
+fuel bill.jpeg
 
 # Logs & OS files
 *.log

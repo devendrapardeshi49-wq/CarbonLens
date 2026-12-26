@@ -29,8 +29,9 @@ const STATUS_VARIANT: Record<ActionStatus5, 'slate' | 'forest' | 'gold' | 'teal'
 };
 
 export const ActionTrackerPage: React.FC = () => {
-  const { business, backendHealth, notify } = useCarbonLens();
-  const businessId = business.businessId || 'BIZ-SG-FORGE-001';
+  const { business, user, isDemoAccount, tasks, addTask, updateTask, deleteTask, backendHealth, notify } = useCarbonLens();
+  const businessId = business.businessId || user?.business_id || '';
+  const canCallApi = Boolean(backendHealth && user && !isDemoAccount && businessId);
 
   const [actions, setActions] = useState<ActionItemDto[]>([]);
   const [loading, setLoading] = useState(false);
@@ -52,8 +53,37 @@ export const ActionTrackerPage: React.FC = () => {
   const [estSavings, setEstSavings] = useState('120000');
   const [estReduction, setEstReduction] = useState('8500');
 
+  const mapTaskToDto = (t: (typeof tasks)[number]): ActionItemDto => ({
+    id: t.id,
+    business_id: businessId || 'DEMO-SGEW-001',
+    recommendation_id: t.recommendationId ?? null,
+    title: t.title,
+    responsible_person: t.owner,
+    implementation_date: t.targetDate,
+    investment_amount_inr: 0,
+    status: t.status === 'Not Started' ? 'Planned' : (t.status as ActionStatus5),
+    estimated_annual_savings_inr: t.estimatedSavingsInr,
+    estimated_co2e_reduction_kg: t.estimatedReductionKg,
+    actual_electricity_kwh_saved: null,
+    actual_fuel_saved_litres: null,
+    actual_gross_savings_inr: t.actualSavingsInr > 0 ? t.actualSavingsInr : null,
+    actual_expense_inr: null,
+    actual_net_savings_inr: t.actualSavingsInr > 0 ? t.actualSavingsInr : null,
+    actual_co2e_reduction_kg: t.actualReductionKg > 0 ? t.actualReductionKg : null,
+    actual_supporting_doc_ref: '',
+    has_verified_actuals: t.actualSavingsInr > 0 || t.actualReductionKg > 0,
+    notes: t.notes || '',
+    created_at: '2026-12-26',
+    updated_at: '2026-12-26',
+  });
+
   const fetchActions = useCallback(async () => {
-    if (!backendHealth) return;
+    if (isDemoAccount) {
+      const demoRows = tasks.map(mapTaskToDto);
+      setActions(demoRows);
+      return;
+    }
+    if (!canCallApi) return;
     setLoading(true);
     try {
       const res = await apiListActions(businessId);
@@ -74,7 +104,8 @@ export const ActionTrackerPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [backendHealth, businessId, notify]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isDemoAccount, tasks, canCallApi, businessId, notify]);
 
   useEffect(() => {
     fetchActions();
@@ -92,8 +123,27 @@ export const ActionTrackerPage: React.FC = () => {
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
-    if (!backendHealth) {
-      notify('warning', 'Backend offline', 'Start FastAPI on port 8000 to persist actions.');
+    if (isDemoAccount) {
+      addTask({
+        id: `task-demo-${Date.now()}`,
+        title: title.trim(),
+        owner: owner.trim() || 'Plant Operations',
+        targetDate,
+        status: status === 'Completed' ? 'Completed' : status === 'In Progress' ? 'In Progress' : 'Not Started',
+        estimatedSavingsInr: Number(estSavings) || 0,
+        actualSavingsInr: 0,
+        estimatedReductionKg: Math.max(0, Number(estReduction) || 0),
+        actualReductionKg: 0,
+        progressPercent: status === 'Completed' ? 100 : status === 'In Progress' ? 50 : 0,
+        notes: 'DEMO DATA — Added locally in demo mode.',
+      });
+      setTitle('');
+      setOwner('');
+      notify('success', 'Demo action added', 'Updates live in demo session.');
+      return;
+    }
+    if (!canCallApi) {
+      notify('warning', isDemoAccount ? 'Demo mode' : 'Sign in required', isDemoAccount ? 'Sign in to a real business account to save actions.' : 'Start FastAPI on port 8000 and sign in to persist actions.');
       return;
     }
     try {
@@ -117,6 +167,14 @@ export const ActionTrackerPage: React.FC = () => {
   };
 
   const handleStatusChange = async (action: ActionItemDto, nextStatus: ActionStatus5) => {
+    if (isDemoAccount) {
+      updateTask(action.id, {
+        status: nextStatus === 'Completed' ? 'Completed' : nextStatus === 'In Progress' ? 'In Progress' : 'Not Started',
+        progressPercent: nextStatus === 'Completed' ? 100 : nextStatus === 'In Progress' ? 50 : 0,
+      });
+      notify('info', 'Status updated', `${action.title} → ${nextStatus}`);
+      return;
+    }
     setSavingId(action.id);
     try {
       await apiUpdateAction(action.id, { status: nextStatus });
@@ -154,6 +212,11 @@ export const ActionTrackerPage: React.FC = () => {
   };
 
   const handleDelete = async (action: ActionItemDto) => {
+    if (isDemoAccount) {
+      deleteTask(action.id);
+      notify('info', 'Demo action deleted', action.title);
+      return;
+    }
     try {
       await apiDeleteAction(action.id);
       await fetchActions();
@@ -183,9 +246,14 @@ export const ActionTrackerPage: React.FC = () => {
         }
       />
 
-      {!backendHealth && (
+      {!backendHealth && !isDemoAccount && (
         <div className="mb-6 rounded-xl border border-[#EFE1BE] bg-[#FFF7E6] p-4 text-xs text-[#9A5B0B]">
           FastAPI backend offline on port <code className="font-mono">8000</code>. Start the backend server to load and persist actions.
+        </div>
+      )}
+      {isDemoAccount && (
+        <div className="mb-6 rounded-xl border border-[#EFE1BE] bg-[#FFF7E6] p-3.5 text-xs text-[#9A5B0B]">
+          <strong>DEMO DATA:</strong> Interactive in-browser Action Tracker for Shree Ganesh Engineering Works. Changes stay strictly inside demo mode.
         </div>
       )}
 

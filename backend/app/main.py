@@ -26,6 +26,19 @@ from .schemas import (
     SupplierIn,
 )
 from .storage import storage
+from .auth import (
+    create_session,
+    delete_session,
+    delete_user_sessions,
+    enforce_business_access,
+    ensure_admin_from_env,
+    extract_bearer_token,
+    hash_password,
+    make_empty_business,
+    public_user,
+    resolve_user_from_token,
+    verify_password,
+)
 from .validation import validate_calculation_input, validate_suppliers
 from ml.services.duplicate_detector import analyze_data_quality
 from ml.services.duplicate_engine import detect_duplicate_transactions
@@ -58,6 +71,34 @@ app.add_middleware(
 )
 
 
+@app.on_event("startup")
+def _bootstrap_admin():
+    ensure_admin_from_env(storage)
+
+
+_PUBLIC_API_EXACT = {
+    "/api/health",
+    "/api/emission-factors",
+    "/api/auth/signup",
+    "/api/auth/login",
+}
+
+
+@app.middleware("http")
+async def enforce_api_auth(request: Request, call_next):
+    path = request.url.path
+    if request.method == "OPTIONS" or not path.startswith("/api/"):
+        return await call_next(request)
+    if path in _PUBLIC_API_EXACT or path.startswith("/api/passport/shared/"):
+        return await call_next(request)
+    raw_token = extract_bearer_token(request.headers.get("authorization"))
+    try:
+        request.state.user = resolve_user_from_token(storage, raw_token)
+    except HTTPException as exc:
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+    return await call_next(request)
+
+
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
     response = await call_next(request)
@@ -82,6 +123,379 @@ def health_check():
         "version": "2.0.0",
         "storage": storage.get_status(),
         "ocr": get_ocr_status(),
+    }
+
+
+# ---------------------------------------------------------------------------
+# AUTHENTICATION, ROLES (owner / admin) & ADMIN OVERVIEW
+# ---------------------------------------------------------------------------
+class SignupIn(BaseModel):
+    name: str = Field(..., min_length=2)
+    email: str = Field(..., min_length=5)
+    password: str = Field(..., min_length=8)
+    confirm_password: str = Field(..., min_length=8)
+
+
+class LoginIn(BaseModel):
+    email: str = Field(..., min_length=5)
+    password: str = Field(..., min_length=1)
+
+
+class ChangePasswordIn(BaseModel):
+    current_password: str = Field(..., min_length=1)
+    new_password: str = Field(..., min_length=8)
+    confirm_new_password: str = Field(..., min_length=8)
+
+
+class OrderCarbonIn(BaseModel):
+    id: Optional[str] = None
+    business_id: Optional[str] = None
+    certificate_no: Optional[str] = None
+    buyer_name: str = Field(..., min_length=1)
+    part_name: str = Field(..., min_length=1)
+    part_number: str = ""
+    quantity: float = Field(..., gt=0)
+    material_factor_id: str = ""
+    billet_weight_per_part_kg: float = Field(default=0, ge=0)
+    material_weight_per_part_kg: float = Field(default=0, ge=0)
+    freight_tonne_km: float = Field(default=0, ge=0)
+    production_share_pct: float = Field(default=0, ge=0, le=100)
+    material_co2e_kg: float = Field(default=0, ge=0)
+    electricity_co2e_kg: float = Field(default=0, ge=0)
+    fuel_co2e_kg: float = Field(default=0, ge=0)
+    freight_co2e_kg: float = Field(default=0, ge=0)
+    total_order_co2e_kg: float = Field(default=0, ge=0)
+    per_part_co2e_kg: float = Field(default=0, ge=0)
+    notes: str = ""
+
+
+def _req_user(request: Request) -> dict:
+    user = getattr(request.state, "user", None)
+    if not user:
+        raise HTTPException(status_code=401, detail="Authentication required.")
+    return user
+
+
+def _require_admin(request: Request) -> dict:
+    user = _req_user(request)
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required.")
+    return user
+
+
+@app.post("/api/auth/signup")
+def auth_signup(payload: SignupIn):
+    email_norm = payload.email.strip().lower()
+    if "@" not in email_norm or "." not in email_norm.split("@")[-1]:
+        raise HTTPException(status_code=422, detail="Please enter a valid email address.")
+    if payload.password != payload.confirm_password:
+        raise HTTPException(status_code=422, detail="Password and Confirm Password do not match.")
+    if len(payload.password) < 8:
+        raise HTTPException(status_code=422, detail="Password must be at least 8 characters.")
+    if storage.get_by_id("users", email_norm, id_field="email"):
+        raise HTTPException(status_code=409, detail="An account with this email already exists.")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    user_id = f"usr-{uuid.uuid4().hex[:10]}"
+    biz_id = f"biz-{uuid.uuid4().hex[:10]}"
+
+    # Public signup strictly creates 'owner' accounts (NEVER 'admin') with an EMPTY business
+    user_rec = {
+        "id": user_id,
+        "email": email_norm,
+        "name": payload.name.strip(),
+        "password_hash": hash_password(payload.password),
+        "role": "owner",
+        "business_id": biz_id,
+        "company_id": biz_id,
+        "login_count": 1,
+        "last_login_at": now_iso,
+        "created_at": now_iso,
+    }
+    empty_biz = make_empty_business(biz_id, payload.name.strip(), email_norm, user_id=user_id)
+    storage.insert_item("users", user_rec)
+    storage.insert_item("businesses", empty_biz)
+    token = create_session(storage, user_id, user_rec)
+    return {
+        "token": token,
+        "user": public_user(user_rec),
+        "business": empty_biz,
+    }
+
+
+@app.post("/api/auth/login")
+def auth_login(payload: LoginIn):
+    email_norm = payload.email.strip().lower()
+    user = storage.get_by_id("users", email_norm, id_field="email")
+    if not user or not verify_password(payload.password, user.get("password_hash", "")):
+        raise HTTPException(status_code=401, detail="Invalid email or password.")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    updated = dict(user)
+    updated["login_count"] = int(user.get("login_count", 0)) + 1
+    updated["last_login_at"] = now_iso
+    storage.upsert_item("users", user["id"], updated)
+
+    token = create_session(storage, user["id"], updated)
+    biz = (
+        storage.get_by_id("businesses", user["business_id"], id_field="business_id")
+        if user.get("business_id")
+        else None
+    )
+    return {
+        "token": token,
+        "user": public_user(updated),
+        "business": biz,
+    }
+
+
+@app.post("/api/auth/change-password")
+def auth_change_password(payload: ChangePasswordIn, request: Request):
+    user = _req_user(request)
+    if not verify_password(payload.current_password, user.get("password_hash", "")):
+        raise HTTPException(status_code=400, detail="Current password is incorrect.")
+    if payload.new_password != payload.confirm_new_password:
+        raise HTTPException(status_code=422, detail="New password and confirmation do not match.")
+    if len(payload.new_password) < 8:
+        raise HTTPException(status_code=422, detail="New password must be at least 8 characters.")
+    if payload.new_password == payload.current_password:
+        raise HTTPException(status_code=422, detail="New password must be different from current password.")
+    updated = dict(user)
+    updated["password_hash"] = hash_password(payload.new_password)
+    storage.upsert_item("users", user["id"], updated)
+    current_token = extract_bearer_token(request.headers.get("authorization"))
+    delete_user_sessions(storage, user["id"], keep_token=current_token)
+    return {"password_changed": True, "message": "Password updated and other sessions revoked."}
+
+
+@app.post("/api/auth/logout")
+def auth_logout(request: Request):
+    raw_token = extract_bearer_token(request.headers.get("authorization"))
+    if raw_token:
+        delete_session(storage, raw_token)
+    return {"logged_out": True}
+
+
+@app.get("/api/auth/me")
+def auth_me(request: Request):
+    user = _req_user(request)
+    biz = (
+        storage.get_by_id("businesses", user["business_id"], id_field="business_id")
+        if user.get("business_id")
+        else None
+    )
+    return {"user": public_user(user), "business": biz}
+
+
+@app.get("/api/admin/overview")
+def admin_overview(request: Request):
+    _require_admin(request)
+    users = storage.list_items("users")
+    businesses = storage.list_items("businesses")
+    suppliers = storage.list_items("suppliers")
+    documents = storage.list_items("documents")
+    orders = storage.list_items("orders")
+    trust_scores = storage.list_items("trust_scores")
+
+    elec_ef = float((get_factor("ef-cea-v22") or {}).get("value") or 0.675)
+    diesel_ef = float((get_factor("ef-diesel") or {}).get("value") or 2.68)
+    petrol_ef = float((get_factor("ef-petrol") or {}).get("value") or 2.31)
+    lpg_ef = float((get_factor("ef-lpg") or {}).get("value") or 2.983)
+    png_ef = float((get_factor("ef-png") or {}).get("value") or 2.0)
+
+    total_users = len(users)
+    total_logins = sum(int(u.get("login_count", 0)) for u in users)
+    login_times = [u.get("last_login_at") for u in users if u.get("last_login_at")]
+    last_login_at = max(login_times) if login_times else None
+
+    users_by_biz = {u.get("business_id"): u for u in users if u.get("business_id")}
+    sup_by_biz: dict[str, list[dict]] = {}
+    for s in suppliers:
+        bid = s.get("business_id") or s.get("company_id") or ""
+        sup_by_biz.setdefault(bid, []).append(s)
+
+    doc_by_biz: dict[str, list[dict]] = {}
+    for d in documents:
+        bid = d.get("business_id") or d.get("company_id") or ""
+        doc_by_biz.setdefault(bid, []).append(d)
+
+    ord_by_biz: dict[str, list[dict]] = {}
+    for o in orders:
+        bid = o.get("business_id") or o.get("company_id") or ""
+        ord_by_biz.setdefault(bid, []).append(o)
+
+    cts_by_biz = {t.get("id"): t for t in trust_scores}
+
+    total_supplier_spend = 0.0
+    total_monthly_emissions_kg = 0.0
+    active_businesses = 0
+    inactive_businesses = 0
+    total_orders = 0
+    total_docs_verified = 0
+    biz_rows = []
+
+    for b in businesses:
+        bid = b.get("business_id") or b.get("company_id") or ""
+        owner_u = users_by_biz.get(bid)
+        b_sups = sup_by_biz.get(bid) if bid in sup_by_biz else (b.get("suppliers") or [])
+        b_docs = doc_by_biz.get(bid, [])
+        b_orders = ord_by_biz.get(bid, [])
+        b_spend = sum(float(s.get("annual_spend_inr") or 0) for s in b_sups)
+        total_supplier_spend += b_spend
+
+        kwh = float(b.get("electricity_kwh") or 0)
+        tariff = float(b.get("electricity_tariff_inr") or 0)
+        diesel_l = float(b.get("diesel_litres") or 0)
+        petrol_l = float(b.get("petrol_litres") or 0)
+        lpg_kg = float(b.get("lpg_kg") or 0)
+        png_scm = float(b.get("png_scm") or 0)
+        prod_qty = float(b.get("production_quantity") or 0)
+
+        elec_co2 = round(kwh * elec_ef, 2)
+        fuel_co2 = round(diesel_l * diesel_ef + petrol_l * petrol_ef + lpg_kg * lpg_ef + png_scm * png_ef, 2)
+        monthly_co2_kg = round(elec_co2 + fuel_co2, 2)
+        total_monthly_emissions_kg += monthly_co2_kg
+        energy_spend_inr = round(kwh * tariff, 2)
+
+        is_active = bool(b.get("registration_completed")) or kwh > 0 or len(b_sups) > 0 or len(b_docs) > 0
+        if is_active:
+            active_businesses += 1
+        else:
+            inactive_businesses += 1
+
+        verified_docs = sum(1 for d in b_docs if d.get("review_status") == "approved")
+        total_docs_verified += verified_docs
+        total_orders += len(b_orders)
+        cts_entry = cts_by_biz.get(bid)
+        cts_val = cts_entry.get("overall") if isinstance(cts_entry, dict) else None
+
+        biz_rows.append({
+            "business_id": bid,
+            "company_id": bid,
+            "business_name": b.get("business_name") or "(Incomplete Registration)",
+            "owner_user_id": (owner_u or {}).get("id") or b.get("owner_user_id"),
+            "owner_name": (owner_u or {}).get("name") or b.get("owner_name") or "",
+            "owner_email": (owner_u or {}).get("email") or b.get("email") or "",
+            "industry_type": b.get("industry_type") or "",
+            "city": b.get("city") or "",
+            "state": b.get("state") or "",
+            "is_active": is_active,
+            "electricity_kwh": kwh,
+            "electricity_tariff_inr": tariff,
+            "energy_spend_inr": energy_spend_inr,
+            "diesel_litres": diesel_l,
+            "petrol_litres": petrol_l,
+            "lpg_kg": lpg_kg,
+            "png_scm": png_scm,
+            "monthly_emissions_kg": monthly_co2_kg,
+            "electricity_emissions_kg": elec_co2,
+            "fuel_emissions_kg": fuel_co2,
+            "production_quantity": prod_qty,
+            "production_unit": b.get("production_unit") or "units",
+            "orders_count": len(b_orders),
+            "suppliers_count": len(b_sups),
+            "total_supplier_spend_inr": round(b_spend, 2),
+            "documents_count": len(b_docs),
+            "documents_verified_count": verified_docs,
+            "cts_score": cts_val,
+            "registration_completed": bool(b.get("registration_completed")),
+            "created_at": b.get("created_at"),
+            "login_count": int((owner_u or {}).get("login_count", 0)),
+            "last_login_at": (owner_u or {}).get("last_login_at"),
+        })
+
+    recent_logins = [
+        {
+            "user_id": u.get("id"),
+            "name": u.get("name") or "",
+            "email": u.get("email") or "",
+            "role": u.get("role") or "owner",
+            "business_id": u.get("business_id"),
+            "login_count": int(u.get("login_count", 0)),
+            "last_login_at": u.get("last_login_at"),
+        }
+        for u in sorted(
+            [x for x in users if x.get("last_login_at")],
+            key=lambda x: str(x.get("last_login_at")),
+            reverse=True,
+        )[:10]
+    ]
+
+    recent_registrations = [
+        {
+            "business_id": r["business_id"],
+            "business_name": r["business_name"],
+            "owner_email": r["owner_email"],
+            "registration_completed": r["registration_completed"],
+            "created_at": r["created_at"],
+        }
+        for r in sorted(
+            [x for x in biz_rows if x.get("created_at")],
+            key=lambda x: str(x.get("created_at")),
+            reverse=True,
+        )[:10]
+    ]
+
+    return {
+        "total_users": total_users,
+        "total_logins": total_logins,
+        "last_login_at": last_login_at,
+        "registered_businesses": len(businesses),
+        "active_businesses": active_businesses,
+        "inactive_businesses": inactive_businesses,
+        "total_monthly_emissions_kg": round(total_monthly_emissions_kg, 2),
+        "total_supplier_spend_inr": round(total_supplier_spend, 2),
+        "total_orders": total_orders,
+        "total_documents": len(documents),
+        "total_documents_verified": total_docs_verified,
+        "recent_logins": recent_logins,
+        "recent_registrations": recent_registrations,
+        "diagnostics": {
+            "storage": storage.get_status(),
+            "ocr": get_ocr_status(),
+        },
+        "businesses": biz_rows,
+    }
+
+
+@app.get("/api/admin/businesses/{business_id}")
+def admin_business_detail(business_id: str, request: Request):
+    """Read-only deep inspection of a single company for Platform Admins."""
+    _require_admin(request)
+    biz = storage.get_by_id("businesses", business_id, id_field="business_id")
+    if not biz:
+        raise HTTPException(status_code=404, detail="Business not found.")
+    owner_u = next(
+        (u for u in storage.list_items("users") if u.get("business_id") == business_id),
+        None,
+    )
+    suppliers = [
+        s for s in storage.list_items("suppliers")
+        if (s.get("business_id") or s.get("company_id")) == business_id
+    ] or (biz.get("suppliers") or [])
+    documents = [
+        d for d in storage.list_items("documents")
+        if (d.get("business_id") or d.get("company_id")) == business_id
+    ]
+    orders = [
+        o for o in storage.list_items("orders")
+        if (o.get("business_id") or o.get("company_id")) == business_id
+    ]
+    calculations = [
+        c for c in storage.list_items("carbon_calculations")
+        if (c.get("business_id") or c.get("company_id")) == business_id
+    ]
+    cts = storage.get_by_id("trust_scores", business_id)
+    return {
+        "read_only": True,
+        "company_id": business_id,
+        "business": biz,
+        "owner": public_user(owner_u) if owner_u else None,
+        "suppliers": suppliers,
+        "documents": documents,
+        "orders": orders,
+        "calculations": calculations,
+        "trust_score": cts,
     }
 
 
@@ -116,26 +530,40 @@ def _save_business(payload: BusinessProfileIn, is_new: bool = False) -> dict:
         f"biz-{uuid.uuid4().hex[:8]}" if is_new or not existing else existing[0]["business_id"]
     )
     now_iso = datetime.now(timezone.utc).isoformat()
+    prev_biz = storage.get_by_id("businesses", biz_id, id_field="business_id")
     record = payload.model_dump()
     record["business_id"] = biz_id
+    record["company_id"] = biz_id
     record["registration_completed"] = True
     record["updated_at"] = now_iso
-    if is_new or not existing:
+    if prev_biz:
+        record["created_at"] = prev_biz.get("created_at") or now_iso
+        if prev_biz.get("owner_user_id"):
+            record["owner_user_id"] = prev_biz.get("owner_user_id")
+    elif is_new or not existing:
         record["created_at"] = now_iso
 
-    supplier_dicts = []
-    for s in payload.suppliers:
-        sd = s.model_dump()
-        sd["id"] = sd.get("id") or f"sup-{uuid.uuid4().hex[:8]}"
-        sd["business_id"] = biz_id
-        supplier_dicts.append(sd)
+    all_suppliers = storage.list_items("suppliers")
+    if "suppliers" in payload.model_fields_set:
+        supplier_dicts = []
+        for s in payload.suppliers:
+            sd = s.model_dump()
+            sd["id"] = sd.get("id") or f"sup-{uuid.uuid4().hex[:8]}"
+            sd["business_id"] = biz_id
+            sd["company_id"] = biz_id
+            supplier_dicts.append(sd)
+        # Preserve suppliers of other businesses (strict per-business isolation!)
+        other_suppliers = [s for s in all_suppliers if (s.get("business_id") or s.get("company_id")) != biz_id]
+        storage.replace_collection("suppliers", other_suppliers + supplier_dicts)
+    else:
+        # Caller omitted `suppliers` — preserve existing suppliers for this company!
+        supplier_dicts = [s for s in all_suppliers if (s.get("business_id") or s.get("company_id")) == biz_id]
+        if not supplier_dicts and prev_biz:
+            supplier_dicts = list(prev_biz.get("suppliers") or [])
     record["suppliers"] = supplier_dicts
 
     supplier_warnings = validate_suppliers(supplier_dicts)
     storage.upsert_item("businesses", biz_id, record, id_field="business_id")
-    # Preserve suppliers of other businesses (strict per-business isolation!)
-    other_suppliers = [s for s in storage.list_items("suppliers") if s.get("business_id") != biz_id]
-    storage.replace_collection("suppliers", other_suppliers + supplier_dicts)
     storage.ensure_reporting_period(biz_id, payload.reporting_period)
     cts = _recalculate_and_persist_cts(biz_id)
 
@@ -147,21 +575,30 @@ def _save_business(payload: BusinessProfileIn, is_new: bool = False) -> dict:
 
 
 @app.post("/api/business/register")
-def register_business(payload: BusinessProfileIn):
+def register_business(payload: BusinessProfileIn, request: Request):
+    user = _req_user(request)
+    if user.get("role") != "admin":
+        payload.business_id = enforce_business_access(user, payload.business_id)
     return _save_business(payload, is_new=True)
 
 
 @app.get("/api/businesses")
-def list_businesses():
-    return {"businesses": storage.list_items("businesses")}
+def list_businesses(request: Request):
+    user = _req_user(request)
+    items = storage.list_items("businesses")
+    if user.get("role") != "admin":
+        items = [b for b in items if b.get("business_id") == user.get("business_id")]
+    return {"businesses": items}
 
 
 @app.get("/api/business/profile")
-def get_business_profile(business_id: Optional[str] = None):
-    if business_id:
-        biz = storage.get_by_id("businesses", business_id, id_field="business_id")
+def get_business_profile(request: Request, business_id: Optional[str] = None):
+    user = _req_user(request)
+    target = enforce_business_access(user, business_id) if (user.get("role") != "admin" or business_id) else None
+    if target:
+        biz = storage.get_by_id("businesses", target, id_field="business_id")
         if not biz:
-            return {"business": None, "message": f"Business '{business_id}' not found."}
+            return {"business": None, "message": f"Business '{target}' not found."}
         return {"business": biz}
     items = storage.list_items("businesses")
     if not items:
@@ -170,25 +607,115 @@ def get_business_profile(business_id: Optional[str] = None):
 
 
 @app.put("/api/business/profile")
-def update_business_profile(payload: BusinessProfileIn):
+def update_business_profile(payload: BusinessProfileIn, request: Request):
+    user = _req_user(request)
+    if user.get("role") != "admin":
+        payload.business_id = enforce_business_access(user, payload.business_id)
     return _save_business(payload, is_new=False)
 
 
 @app.get("/api/suppliers")
-def list_suppliers():
-    return {"suppliers": storage.list_items("suppliers")}
+def list_suppliers(request: Request):
+    user = _req_user(request)
+    items = storage.list_items("suppliers")
+    if user.get("role") != "admin":
+        items = [s for s in items if s.get("business_id") == user.get("business_id")]
+    return {"suppliers": items}
 
 
 @app.post("/api/suppliers")
-def add_supplier(supplier: SupplierIn):
-    biz_list = storage.list_items("businesses")
-    biz_id = supplier.business_id or (biz_list[0]["business_id"] if biz_list else "biz-default")
+def add_supplier(supplier: SupplierIn, request: Request):
+    user = _req_user(request)
+    biz_id = enforce_business_access(user, supplier.business_id)
     item = supplier.model_dump()
     item["id"] = item.get("id") or f"sup-{uuid.uuid4().hex[:8]}"
     item["business_id"] = biz_id
+    item["company_id"] = biz_id
     warnings = validate_suppliers([item])
     storage.upsert_item("suppliers", item["id"], item)
+    # Mirror into business.suppliers for consistency
+    biz = storage.get_by_id("businesses", biz_id, id_field="business_id")
+    if biz:
+        b_sups = [s for s in (biz.get("suppliers") or []) if s.get("id") != item["id"]]
+        b_sups.append(item)
+        biz["suppliers"] = b_sups
+        storage.upsert_item("businesses", biz_id, biz, id_field="business_id")
     return {"supplier": item, "validation_warnings": [w.model_dump() for w in warnings]}
+
+
+@app.put("/api/suppliers/{supplier_id}")
+def update_supplier(supplier_id: str, supplier: SupplierIn, request: Request):
+    user = _req_user(request)
+    existing = storage.get_by_id("suppliers", supplier_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Supplier not found.")
+    biz_id = enforce_business_access(user, existing.get("business_id") or existing.get("company_id"))
+    item = supplier.model_dump()
+    item["id"] = supplier_id
+    item["business_id"] = biz_id
+    item["company_id"] = biz_id
+    warnings = validate_suppliers([item])
+    storage.upsert_item("suppliers", supplier_id, item)
+    biz = storage.get_by_id("businesses", biz_id, id_field="business_id")
+    if biz:
+        b_sups = [s for s in (biz.get("suppliers") or []) if s.get("id") != supplier_id]
+        b_sups.append(item)
+        biz["suppliers"] = b_sups
+        storage.upsert_item("businesses", biz_id, biz, id_field="business_id")
+    return {"supplier": item, "validation_warnings": [w.model_dump() for w in warnings]}
+
+
+@app.delete("/api/suppliers/{supplier_id}")
+def delete_supplier(supplier_id: str, request: Request):
+    user = _req_user(request)
+    existing = storage.get_by_id("suppliers", supplier_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Supplier not found.")
+    biz_id = enforce_business_access(user, existing.get("business_id") or existing.get("company_id"))
+    remaining = [s for s in storage.list_items("suppliers") if s.get("id") != supplier_id]
+    storage.replace_collection("suppliers", remaining)
+    biz = storage.get_by_id("businesses", biz_id, id_field="business_id")
+    if biz:
+        biz["suppliers"] = [s for s in (biz.get("suppliers") or []) if s.get("id") != supplier_id]
+        storage.upsert_item("businesses", biz_id, biz, id_field="business_id")
+    return {"deleted": True, "id": supplier_id}
+
+
+@app.get("/api/orders")
+def list_orders(request: Request, business_id: Optional[str] = None):
+    user = _req_user(request)
+    target = enforce_business_access(user, business_id) if (user.get("role") != "admin" or business_id) else None
+    items = storage.list_items("orders")
+    if target:
+        items = [o for o in items if (o.get("business_id") or o.get("company_id")) == target]
+    return {"orders": items}
+
+
+@app.post("/api/orders")
+def create_order(payload: OrderCarbonIn, request: Request):
+    user = _req_user(request)
+    biz_id = enforce_business_access(user, payload.business_id)
+    oid = payload.id or f"ord-{uuid.uuid4().hex[:8]}"
+    rec = payload.model_dump()
+    rec["id"] = oid
+    rec["business_id"] = biz_id
+    rec["company_id"] = biz_id
+    rec["certificate_no"] = rec.get("certificate_no") or f"CL-ORD-{datetime.now(timezone.utc).year}-{uuid.uuid4().hex[:4].upper()}"
+    rec["created_at"] = datetime.now(timezone.utc).isoformat()
+    storage.upsert_item("orders", oid, rec)
+    return {"order": rec}
+
+
+@app.delete("/api/orders/{order_id}")
+def delete_order_endpoint(order_id: str, request: Request):
+    user = _req_user(request)
+    existing = storage.get_by_id("orders", order_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Order not found.")
+    enforce_business_access(user, existing.get("business_id") or existing.get("company_id"))
+    remaining = [o for o in storage.list_items("orders") if o.get("id") != order_id]
+    storage.replace_collection("orders", remaining)
+    return {"deleted": True, "id": order_id}
 
 
 # ---------------------------------------------------------------------------
@@ -196,10 +723,13 @@ def add_supplier(supplier: SupplierIn):
 # ---------------------------------------------------------------------------
 @app.post("/api/documents/upload")
 async def upload_document(
+    request: Request,
     file: UploadFile = File(...),
     category: str = Form("electricity_bill"),
-    business_id: str = Form("biz-default"),
+    business_id: str = Form(""),
 ):
+    user = _req_user(request)
+    business_id = enforce_business_access(user, business_id or None)
     filename = file.filename or "upload.bin"
     ext = Path(filename).suffix.lower()
     if ext not in ALLOWED_EXTENSIONS:
@@ -247,6 +777,7 @@ async def upload_document(
     doc_record = {
         "id": doc_id,
         "business_id": business_id,
+        "company_id": business_id,
         "file_name": filename,
         "stored_file_name": safe_name,
         "file_size_bytes": len(data),
@@ -260,6 +791,12 @@ async def upload_document(
         "quantity": extracted["quantity"],
         "unit": extracted["unit"],
         "amount_inr": extracted["amount_inr"],
+        "tariff_inr_per_kwh": extracted.get("tariff_inr_per_kwh"),
+        "power_factor": extracted.get("power_factor"),
+        "consumer_number": extracted.get("consumer_number", ""),
+        "meter_number": extracted.get("meter_number", ""),
+        "fuel_type": extracted.get("fuel_type", ""),
+        "confidence": extracted.get("confidence", 0),
         "hsn_code": extracted["hsn_code"],
         "emission_factor_id": extracted["suggested_factor_id"],
         "extraction_method": extracted["extraction_method"],
@@ -298,9 +835,13 @@ async def upload_document(
 
 
 @app.get("/api/documents")
-def list_documents(business_id: Optional[str] = None):
+def list_documents(request: Request, business_id: Optional[str] = None):
+    user = _req_user(request)
     docs = storage.list_items("documents")
-    if business_id:
+    if user.get("role") != "admin":
+        own = enforce_business_access(user, business_id)
+        docs = [d for d in docs if d.get("business_id") == own]
+    elif business_id:
         docs = [d for d in docs if d.get("business_id") == business_id]
     exts = {e["document_id"]: e for e in storage.list_items("extracted_records")}
     enriched = []
@@ -312,19 +853,21 @@ def list_documents(business_id: Optional[str] = None):
 
 
 @app.get("/api/documents/{doc_id}")
-def get_document(doc_id: str):
+def get_document(doc_id: str, request: Request):
     doc = storage.get_by_id("documents", doc_id)
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found.")
+    enforce_business_access(_req_user(request), doc.get("business_id"))
     ext = storage.get_by_id("extracted_records", doc_id, id_field="document_id")
     return {"document": doc, "extracted_record": ext}
 
 
 @app.get("/api/documents/{doc_id}/file")
-def download_document_file(doc_id: str):
+def download_document_file(doc_id: str, request: Request):
     doc = storage.get_by_id("documents", doc_id)
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found.")
+    enforce_business_access(_req_user(request), doc.get("business_id"))
     path = (UPLOAD_DIR / Path(doc["stored_file_name"]).name).resolve()
     if not path.is_relative_to(UPLOAD_DIR.resolve()):
         raise HTTPException(status_code=403, detail="Invalid stored document path.")
@@ -334,10 +877,11 @@ def download_document_file(doc_id: str):
 
 
 @app.put("/api/documents/{doc_id}/review")
-def review_document(doc_id: str, payload: DocumentReviewIn):
+def review_document(doc_id: str, payload: DocumentReviewIn, request: Request):
     doc = storage.get_by_id("documents", doc_id)
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found.")
+    enforce_business_access(_req_user(request), doc.get("business_id"))
 
     updated = dict(doc)
     updated["review_status"] = payload.review_status
@@ -395,10 +939,11 @@ def review_document(doc_id: str, payload: DocumentReviewIn):
 
 
 @app.delete("/api/documents/{doc_id}")
-def delete_document(doc_id: str):
+def delete_document(doc_id: str, request: Request):
     doc = storage.get_by_id("documents", doc_id)
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found.")
+    enforce_business_access(_req_user(request), doc.get("business_id"))
     biz_id = doc.get("business_id")
     remaining = [d for d in storage.list_items("documents") if d.get("id") != doc_id]
     storage.replace_collection("documents", remaining)
@@ -447,11 +992,14 @@ def validate_carbon_request(req: CalculationRequest):
 
 
 @app.post("/api/carbon/calculate")
-def create_carbon_calculation(req: CalculationRequest):
+def create_carbon_calculation(req: CalculationRequest, request: Request):
+    user = _req_user(request)
+    req.business_id = enforce_business_access(user, req.business_id if req.business_id != "biz-default" else None)
     # Prevent unapproved / duplicate documents from silently entering calculations
     if req.document_id:
         doc = storage.get_by_id("documents", req.document_id)
         if doc:
+            enforce_business_access(user, doc.get("business_id"))
             if doc.get("review_status") == "duplicate_flagged":
                 raise HTTPException(
                     status_code=409,
@@ -478,17 +1026,25 @@ def create_carbon_calculation(req: CalculationRequest):
 
 
 @app.get("/api/carbon/summary")
-def get_carbon_summary(business_id: Optional[str] = None):
+def get_carbon_summary(request: Request, business_id: Optional[str] = None):
+    user = _req_user(request)
     records = storage.list_items("carbon_calculations")
-    if business_id:
+    if user.get("role") != "admin":
+        own = enforce_business_access(user, business_id)
+        records = [r for r in records if r.get("business_id") == own]
+    elif business_id:
         records = [r for r in records if r.get("business_id") == business_id]
     return summarize_calculations(records)
 
 
 @app.get("/api/carbon/history")
-def get_carbon_history(scope: Optional[str] = None, business_id: Optional[str] = None):
+def get_carbon_history(request: Request, scope: Optional[str] = None, business_id: Optional[str] = None):
+    user = _req_user(request)
     records = storage.list_items("carbon_calculations")
-    if business_id:
+    if user.get("role") != "admin":
+        own = enforce_business_access(user, business_id)
+        records = [r for r in records if r.get("business_id") == own]
+    elif business_id:
         records = [r for r in records if r.get("business_id") == business_id]
     if scope:
         records = [r for r in records if r.get("emission_scope", "").lower() == scope.lower()]
@@ -644,8 +1200,10 @@ def get_model_performance():
 
 
 @app.get("/api/carbon/trust-score")
-def get_carbon_trust_score(business_id: Optional[str] = None):
-    return _recalculate_and_persist_cts(business_id)
+def get_carbon_trust_score(request: Request, business_id: Optional[str] = None):
+    user = _req_user(request)
+    target = enforce_business_access(user, business_id) if (user.get("role") != "admin" or business_id) else None
+    return _recalculate_and_persist_cts(target)
 
 
 @app.post("/api/carbon/trust-score")
@@ -746,13 +1304,16 @@ def _compute_and_store_recs(business_id: str, override_data: Optional[dict] = No
 
 
 @app.get("/api/recommendations/{business_id}")
-def get_recommendations_for_business(business_id: str):
-    return _compute_and_store_recs(business_id)
+def get_recommendations_for_business(business_id: str, request: Request):
+    target = enforce_business_access(_req_user(request), business_id)
+    return _compute_and_store_recs(target)
 
 
 @app.post("/api/recommendations/generate")
-def generate_recommendations_endpoint(payload: RecommendationGenerateIn):
-    bid = payload.business_id or (payload.business_data or {}).get("business_id") or "biz-default"
+def generate_recommendations_endpoint(payload: RecommendationGenerateIn, request: Request):
+    user = _req_user(request)
+    raw_bid = payload.business_id or (payload.business_data or {}).get("business_id")
+    bid = enforce_business_access(user, raw_bid)
     return _compute_and_store_recs(bid, override_data=payload.business_data)
 
 
@@ -777,13 +1338,15 @@ def carbontwin_simulate_endpoint(payload: CarbonTwinSimulateIn):
 
 
 @app.get("/api/carbontwin/scenarios/{business_id}")
-def list_carbontwin_scenarios(business_id: str):
-    items = [s for s in storage.list_items("carbontwin_scenarios") if s.get("business_id") == business_id]
-    return {"business_id": business_id, "count": len(items), "scenarios": items}
+def list_carbontwin_scenarios(business_id: str, request: Request):
+    target = enforce_business_access(_req_user(request), business_id)
+    items = [s for s in storage.list_items("carbontwin_scenarios") if s.get("business_id") == target]
+    return {"business_id": target, "count": len(items), "scenarios": items}
 
 
 @app.post("/api/carbontwin/scenarios/save")
-def save_carbontwin_scenario(payload: CarbonTwinSimulateIn):
+def save_carbontwin_scenario(payload: CarbonTwinSimulateIn, request: Request):
+    target = enforce_business_access(_req_user(request), payload.business_id if payload.business_id != "biz-default" else None)
     try:
         sim = simulate_carbontwin(payload.model_dump())
     except ValueError as exc:
@@ -791,7 +1354,7 @@ def save_carbontwin_scenario(payload: CarbonTwinSimulateIn):
     sc_id = f"scn-{uuid.uuid4().hex[:8]}"
     record = {
         "id": sc_id,
-        "business_id": payload.business_id or "biz-default",
+        "business_id": target,
         "saved_at": datetime.now(timezone.utc).isoformat(),
         "inputs": payload.model_dump(),
         "result": sim,
@@ -804,13 +1367,15 @@ ALLOWED_ACTION_STATUSES = {"Recommended", "Planned", "In Progress", "Completed",
 
 
 @app.get("/api/actions/{business_id}")
-def list_actions_for_business(business_id: str):
-    items = [a for a in storage.list_items("action_items") if a.get("business_id") == business_id]
-    return {"business_id": business_id, "count": len(items), "actions": items}
+def list_actions_for_business(business_id: str, request: Request):
+    target = enforce_business_access(_req_user(request), business_id)
+    items = [a for a in storage.list_items("action_items") if a.get("business_id") == target]
+    return {"business_id": target, "count": len(items), "actions": items}
 
 
 @app.post("/api/actions/create")
-def create_action_item(payload: ActionCreateIn):
+def create_action_item(payload: ActionCreateIn, request: Request):
+    target = enforce_business_access(_req_user(request), payload.business_id if payload.business_id != "biz-default" else None)
     if payload.status not in ALLOWED_ACTION_STATUSES:
         raise HTTPException(
             status_code=400,
@@ -820,7 +1385,7 @@ def create_action_item(payload: ActionCreateIn):
     action_id = f"act-{uuid.uuid4().hex[:8]}"
     record = {
         "id": action_id,
-        "business_id": payload.business_id,
+        "business_id": target,
         "recommendation_id": payload.recommendation_id,
         "title": payload.title,
         "responsible_person": payload.responsible_person,
@@ -847,10 +1412,11 @@ def create_action_item(payload: ActionCreateIn):
 
 
 @app.put("/api/actions/{action_id}")
-def update_action_item(action_id: str, payload: ActionUpdateIn):
+def update_action_item(action_id: str, payload: ActionUpdateIn, request: Request):
     existing = storage.get_by_id("action_items", action_id)
     if not existing:
         raise HTTPException(status_code=404, detail=f"Action '{action_id}' not found.")
+    enforce_business_access(_req_user(request), existing.get("business_id"))
     updated = dict(existing)
 
     for k in [
@@ -898,10 +1464,11 @@ def update_action_item(action_id: str, payload: ActionUpdateIn):
 
 
 @app.delete("/api/actions/{action_id}")
-def delete_action_item(action_id: str):
+def delete_action_item(action_id: str, request: Request):
     existing = storage.get_by_id("action_items", action_id)
     if not existing:
         raise HTTPException(status_code=404, detail=f"Action '{action_id}' not found.")
+    enforce_business_access(_req_user(request), existing.get("business_id"))
     remaining = [a for a in storage.list_items("action_items") if a.get("id") != action_id]
     storage.replace_collection("action_items", remaining)
     return {"deleted": True, "action_id": action_id}
@@ -922,27 +1489,31 @@ def _load_biz_bundle(business_id: str) -> tuple[dict, list[dict], list[dict], li
 
 
 @app.get("/api/intelligence/purchase-gaps/{business_id}")
-def get_purchase_gaps(business_id: str):
-    biz, docs, calcs, _acts, _scns = _load_biz_bundle(business_id)
+def get_purchase_gaps(business_id: str, request: Request):
+    target = enforce_business_access(_req_user(request), business_id)
+    biz, docs, calcs, _acts, _scns = _load_biz_bundle(target)
     return analyze_purchase_gaps(biz, docs, calcs)
 
 
 @app.get("/api/intelligence/double-counting/{business_id}")
-def get_double_counting_report(business_id: str):
-    _biz, docs, calcs, acts, scns = _load_biz_bundle(business_id)
-    return analyze_double_counting(business_id, docs, calcs, acts, scns)
+def get_double_counting_report(business_id: str, request: Request):
+    target = enforce_business_access(_req_user(request), business_id)
+    _biz, docs, calcs, acts, scns = _load_biz_bundle(target)
+    return analyze_double_counting(target, docs, calcs, acts, scns)
 
 
 @app.get("/api/intelligence/history/{business_id}")
-def get_historical_emissions(business_id: str):
-    biz, _docs, calcs, _acts, _scns = _load_biz_bundle(business_id)
+def get_historical_emissions(business_id: str, request: Request):
+    target = enforce_business_access(_req_user(request), business_id)
+    biz, _docs, calcs, _acts, _scns = _load_biz_bundle(target)
     return analyze_historical_trends(biz, calcs)
 
 
 @app.get("/api/intelligence/{business_id}")
-def get_carbon_intelligence(business_id: str):
-    biz, docs, calcs, acts, scns = _load_biz_bundle(business_id)
-    cts = _recalculate_and_persist_cts(business_id)
+def get_carbon_intelligence(business_id: str, request: Request):
+    target = enforce_business_access(_req_user(request), business_id)
+    biz, docs, calcs, acts, scns = _load_biz_bundle(target)
+    cts = _recalculate_and_persist_cts(target)
     try:
         rec_bundle = generate_recommendations(biz, docs, calcs)
     except ValueError:
@@ -961,9 +1532,10 @@ class PassportShareCreateIn(BaseModel):
 
 
 @app.get("/api/passport/{business_id}")
-def get_business_passport(business_id: str):
-    biz, docs, calcs, _acts, _scns = _load_biz_bundle(business_id)
-    cts = _recalculate_and_persist_cts(business_id)
+def get_business_passport(business_id: str, request: Request):
+    target = enforce_business_access(_req_user(request), business_id)
+    biz, docs, calcs, _acts, _scns = _load_biz_bundle(target)
+    cts = _recalculate_and_persist_cts(target)
     try:
         rec_bundle = generate_recommendations(biz, docs, calcs)
     except ValueError:
@@ -979,8 +1551,9 @@ def get_business_passport(business_id: str):
 
 
 @app.post("/api/passport/share")
-def create_passport_share(payload: PassportShareCreateIn):
-    _biz, _docs, _calcs, _acts, _scns = _load_biz_bundle(payload.business_id)
+def create_passport_share(payload: PassportShareCreateIn, request: Request):
+    target = enforce_business_access(_req_user(request), payload.business_id)
+    _biz, _docs, _calcs, _acts, _scns = _load_biz_bundle(target)
     scopes = payload.shared_scopes or (
         ["Scope 1", "Scope 2"]
         if payload.access_level == "Summary Only"
@@ -991,7 +1564,7 @@ def create_passport_share(payload: PassportShareCreateIn):
     share_token = secrets.token_urlsafe(24)
     record = {
         "id": share_id,
-        "business_id": payload.business_id,
+        "business_id": target,
         "buyer_name": payload.buyer_name.strip(),
         "buyer_sector": payload.buyer_sector.strip() or "Enterprise Buyer",
         "access_level": payload.access_level,
@@ -1007,9 +1580,10 @@ def create_passport_share(payload: PassportShareCreateIn):
 
 
 @app.get("/api/passport/shares/{business_id}")
-def list_passport_shares(business_id: str):
-    items = [s for s in storage.list_items("passport_shares") if s.get("business_id") == business_id]
-    return {"business_id": business_id, "count": len(items), "shares": items}
+def list_passport_shares(business_id: str, request: Request):
+    target = enforce_business_access(_req_user(request), business_id)
+    items = [s for s in storage.list_items("passport_shares") if s.get("business_id") == target]
+    return {"business_id": target, "count": len(items), "shares": items}
 
 
 @app.get("/api/passport/shared/{share_token}")
@@ -1045,10 +1619,11 @@ def get_shared_passport_readonly(share_token: str):
 
 
 @app.put("/api/passport/shares/{share_id}/revoke")
-def revoke_passport_share(share_id: str):
+def revoke_passport_share(share_id: str, request: Request):
     share = storage.get_by_id("passport_shares", share_id)
     if not share:
         raise HTTPException(status_code=404, detail=f"Share '{share_id}' not found.")
+    enforce_business_access(_req_user(request), share.get("business_id"))
     updated = dict(share)
     updated["active"] = False
     updated["revoked_at"] = datetime.now(timezone.utc).isoformat()

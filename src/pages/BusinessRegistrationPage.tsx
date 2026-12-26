@@ -1,12 +1,16 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  AlertTriangle,
   Building2,
   Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Eye,
+  EyeOff,
   Factory,
+  Loader2,
   MapPin,
   Plus,
   Trash2,
@@ -17,7 +21,11 @@ import { BusinessProfile, MSMECategory, SupplierSummary } from '../types';
 import { PageHeader, Badge } from '../components/ui/Badges';
 import { formatInr } from '../utils/calculations';
 import { FACTOR_IDS, getFactorValue } from '../data/emissionFactors';
-import { apiSaveBusiness } from '../services/api';
+import {
+  apiAddSupplier,
+  apiDeleteSupplier,
+  apiSaveBusiness,
+} from '../services/api';
 
 const STEPS = [
   { id: 1, title: 'Business Identity', icon: Building2 },
@@ -62,18 +70,52 @@ const INDIAN_STATES = [
 ];
 
 export const BusinessRegistrationPage: React.FC = () => {
-  const { business, updateBusiness, backendHealth, notify } = useCarbonLens();
+  const {
+    user,
+    isDemoAccount,
+    isAuthenticated,
+    signupWithBackend,
+    business,
+    updateBusiness,
+    notify,
+  } = useCarbonLens();
   const navigate = useNavigate();
 
   const [step, setStep] = useState(1);
-  const [form, setForm] = useState<BusinessProfile>({
+  const [form, setForm] = useState<BusinessProfile>(() => ({
     ...business,
+    email: user?.email || business.email || '',
     registrationNumber: business.registrationNumber ?? '',
-    reportingPeriod: business.reportingPeriod ?? '2026-12',
+    reportingPeriod: business.reportingPeriod || new Date().toISOString().slice(0, 7),
     monthlyPetrolLitres: business.monthlyPetrolLitres ?? 0,
-  });
+  }));
+
+  // Credentials shown on Step 1 ONLY when visitor is NOT signed in yet
+  const needsCredentials = !isAuthenticated;
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPwd, setShowPwd] = useState(false);
+  const [showConfirmPwd, setShowConfirmPwd] = useState(false);
+
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [formError, setFormError] = useState<string>('');
   const [savingApi, setSavingApi] = useState(false);
+
+  // Keep form synchronized when switching accounts (never overwrite in-progress Step 1 signup form)
+  useEffect(() => {
+    setForm((prev) => {
+      if (!business.registrationCompleted && prev.email && prev.email === (user?.email || business.email) && prev.businessName) {
+        return { ...prev, businessId: business.businessId || prev.businessId };
+      }
+      return {
+        ...business,
+        email: user?.email || business.email || '',
+        registrationNumber: business.registrationNumber ?? '',
+        reportingPeriod: business.reportingPeriod || new Date().toISOString().slice(0, 7),
+        monthlyPetrolLitres: business.monthlyPetrolLitres ?? 0,
+      };
+    });
+  }, [business.businessId, user?.email]);
 
   // Quick supplier add state
   const [newSupplier, setNewSupplier] = useState({
@@ -86,6 +128,8 @@ export const BusinessRegistrationPage: React.FC = () => {
     purchaseUnit: 'kg',
     annualSpendInr: '',
   });
+  const [supplierError, setSupplierError] = useState('');
+  const [supplierBusy, setSupplierBusy] = useState(false);
 
   const setField = <K extends keyof BusinessProfile>(key: K, value: BusinessProfile[K]) => {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -96,122 +140,195 @@ export const BusinessRegistrationPage: React.FC = () => {
         return next;
       });
     }
+    if (formError) setFormError('');
   };
 
-  const validateStep = (s: number): boolean => {
+  const validateStep = (s: number): Record<string, string> => {
     const e: Record<string, string> = {};
     if (s === 1) {
-      if (!form.businessName.trim()) e.businessName = 'Business name is required.';
-      if (!form.ownerName.trim()) e.ownerName = 'Owner / primary contact name is required.';
-      if (!form.industryType) e.industryType = 'Select your primary industry.';
-      if (form.gstin && form.gstin.length !== 15) e.gstin = 'GSTIN should be 15 characters.';
+      if (!form.businessName.trim() || form.businessName.trim().length < 2) {
+        e.businessName = 'Registered business name is required (at least 2 characters).';
+      }
+      if (!form.ownerName.trim() || form.ownerName.trim().length < 2) {
+        e.ownerName = 'Owner / primary contact name is required.';
+      }
+      if (!form.email.trim() || !form.email.includes('@')) {
+        e.email = 'A valid business email address is required.';
+      }
+      if (needsCredentials) {
+        if (password.length < 8) e.password = 'Password must be at least 8 characters.';
+        if (password !== confirmPassword) e.confirmPassword = 'Password and Confirm Password do not match.';
+      }
+      if (!form.industryType) e.industryType = 'Please select your primary industry.';
+      if (form.gstin && form.gstin.trim().length !== 15) {
+        e.gstin = 'GSTIN must be exactly 15 characters (or leave blank).';
+      }
     }
     if (s === 2) {
       if (!form.city.trim()) e.city = 'City / industrial cluster is required.';
-      if (form.employees < 1) e.employees = 'Enter at least 1 employee.';
+      if (!form.employees || form.employees < 1) e.employees = 'Enter at least 1 employee.';
     }
     if (s === 3) {
-      if (form.monthlyElectricityKwh < 0) e.monthlyElectricityKwh = 'Cannot be negative.';
-      if (form.electricityTariffInr <= 0) e.electricityTariffInr = 'Enter valid tariff (₹/kWh).';
-      if (form.powerFactor <= 0 || form.powerFactor > 1) e.powerFactor = 'Must be between 0.50 and 1.00.';
+      if (form.monthlyElectricityKwh < 0) e.monthlyElectricityKwh = 'Electricity consumption cannot be negative.';
+      if (form.monthlyElectricityKwh > 0 && form.electricityTariffInr <= 0) {
+        e.electricityTariffInr = 'Enter a valid tariff (₹/kWh) when electricity consumption is above 0.';
+      }
+      if (form.powerFactor < 0 || form.powerFactor > 1) {
+        e.powerFactor = 'Power Factor must be between 0 and 1.00.';
+      }
     }
     if (s === 4) {
-      if (form.productionOutputMonthly < 0) e.productionOutputMonthly = 'Cannot be negative.';
+      if (form.productionOutputMonthly < 0) e.productionOutputMonthly = 'Production output cannot be negative.';
     }
-    setErrors(e);
-    return Object.keys(e).length === 0;
+    return e;
   };
 
-  const handleNext = () => {
-    if (!validateStep(step)) return;
+  const handleNext = async () => {
+    const e = validateStep(step);
+    setErrors(e);
+    if (Object.keys(e).length > 0) {
+      setFormError(`Please fix the highlighted fields: ${Object.values(e).join(' ')}`);
+      return;
+    }
+    setFormError('');
+
+    // If visitor is creating a brand-new account directly in Step 1, provision user + company now
+    let activeBizId = form.businessId || user?.business_id || '';
+    if (step === 1 && needsCredentials) {
+      setSavingApi(true);
+      try {
+        const created = await signupWithBackend(form.ownerName.trim(), form.email.trim(), password, confirmPassword);
+        activeBizId = created.business_id || '';
+        setForm((prev) => ({ ...prev, businessId: activeBizId }));
+        notify('success', 'Account created', 'Signed in to your new isolated business workspace.');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to create account.';
+        setFormError(msg);
+        notify('error', 'Registration failed', msg);
+        setSavingApi(false);
+        return;
+      }
+      setSavingApi(false);
+    }
+
     if (step < 5) {
-      updateBusiness(form);
+      updateBusiness({ ...form, businessId: activeBizId });
       setStep((s) => s + 1);
     }
   };
 
   const handleSaveFinal = async () => {
+    // Re-validate steps 1–4 before submitting to backend
+    const allErrors: Record<string, string> = {
+      ...validateStep(1),
+      ...validateStep(2),
+      ...validateStep(3),
+      ...validateStep(4),
+    };
+    if (Object.keys(allErrors).length > 0) {
+      setErrors(allErrors);
+      setFormError(`Cannot save yet: ${Object.values(allErrors).join(' ')}`);
+      return;
+    }
+    setFormError('');
     setSavingApi(true);
-    updateBusiness({ ...form, registrationCompleted: true });
 
-    if (backendHealth) {
-      try {
-        const res = await apiSaveBusiness(
-          {
-            business_name: form.businessName,
-            registration_number: form.registrationNumber || '',
-            owner_name: form.ownerName,
-            email: form.email,
-            gstin: form.gstin,
-            udyam_number: form.udyamNumber,
-            industry_type: form.industryType,
-            msme_category: form.msmeCategory,
-            city: form.city,
-            state: form.state,
-            employees: form.employees,
-            turnover_range: form.turnoverRange,
-            annual_turnover_inr: form.annualTurnoverInr,
-            reporting_period: form.reportingPeriod || '2026-12',
-            electricity_kwh: form.monthlyElectricityKwh,
-            electricity_unit: 'kWh',
-            electricity_tariff_inr: form.electricityTariffInr,
-            power_factor: form.powerFactor,
-            diesel_litres: form.monthlyDieselLitres,
-            petrol_litres: form.monthlyPetrolLitres || 0,
-            lpg_kg: form.monthlyLpgKg,
-            png_scm: form.monthlyPngScm,
-            production_quantity: form.productionOutputMonthly,
-            production_unit: form.productionUnit,
-            roof_area_sq_ft: form.roofAreaSqFt,
-            suppliers: form.suppliers.map((s) => ({
-              id: s.id,
-              name: s.name,
-              gstin: s.gstin,
-              supplier_category: s.supplierCategory || 'Raw Material Supplier',
-              purchase_category: s.purchaseCategory || 'Purchased Goods (Cat 1)',
-              material: s.material,
-              purchase_quantity: s.purchaseQuantity ?? null,
-              purchase_unit: s.purchaseUnit || null,
-              annual_spend_inr: s.annualSpendInr,
-              has_carbon_data: s.hasCarbonData,
-              cts_score: s.ctsScore ?? null,
-            })),
-          },
-          !business.registrationCompleted
-        );
-        const warnCount = res.validation_warnings?.length || 0;
-        notify(
-          warnCount > 0 ? 'warning' : 'success',
-          'Saved to FastAPI backend',
-          warnCount > 0
-            ? `Profile persisted (${backendHealth.storage.storage_mode}) with ${warnCount} supplier warning(s).`
-            : `Profile persisted (${backendHealth.storage.storage_mode}).`
-        );
-      } catch (err) {
-        notify(
-          'warning',
-          'Saved locally only',
-          err instanceof Error ? err.message : 'Backend save failed; kept in local browser storage.'
-        );
-      }
-    } else {
-      notify(
-        'success',
-        'Business profile saved (browser mode)',
-        'Start the FastAPI backend on port 8000 for persistent disk/MongoDB storage.'
-      );
+    if (isDemoAccount) {
+      updateBusiness({ ...form, registrationCompleted: true });
+      notify('success', 'Demo profile updated', 'Changes saved in the separate demo workspace.');
+      setSavingApi(false);
+      navigate('/dashboard');
+      return;
     }
 
-    setSavingApi(false);
-    navigate('/dashboard');
+    try {
+      const payload = {
+        business_id: form.businessId || user?.business_id || undefined,
+        business_name: form.businessName.trim(),
+        registration_number: (form.registrationNumber || '').trim(),
+        owner_name: form.ownerName.trim(),
+        email: (user?.email || form.email).trim(),
+        gstin: (form.gstin || '').trim(),
+        udyam_number: (form.udyamNumber || '').trim(),
+        industry_type: form.industryType,
+        msme_category: form.msmeCategory,
+        city: form.city.trim(),
+        state: form.state,
+        employees: Number(form.employees) || 1,
+        turnover_range: form.turnoverRange,
+        annual_turnover_inr: Number(form.annualTurnoverInr) || 0,
+        reporting_period: form.reportingPeriod || new Date().toISOString().slice(0, 7),
+        electricity_kwh: Number(form.monthlyElectricityKwh) || 0,
+        electricity_unit: 'kWh',
+        electricity_tariff_inr: Number(form.electricityTariffInr) || 0,
+        power_factor: Number(form.powerFactor) || 0,
+        diesel_litres: Number(form.monthlyDieselLitres) || 0,
+        petrol_litres: Number(form.monthlyPetrolLitres || 0),
+        lpg_kg: Number(form.monthlyLpgKg) || 0,
+        png_scm: Number(form.monthlyPngScm) || 0,
+        production_quantity: Number(form.productionOutputMonthly) || 0,
+        production_unit: form.productionUnit || 'units',
+        roof_area_sq_ft: Number(form.roofAreaSqFt) || 0,
+        suppliers: form.suppliers.map((s) => ({
+          id: s.id,
+          name: s.name,
+          gstin: s.gstin,
+          supplier_category: s.supplierCategory || 'Raw Material Supplier',
+          purchase_category: s.purchaseCategory || 'Purchased Goods (Cat 1)',
+          material: s.material,
+          purchase_quantity: s.purchaseQuantity ?? null,
+          purchase_unit: s.purchaseUnit || null,
+          annual_spend_inr: s.annualSpendInr,
+          has_carbon_data: s.hasCarbonData,
+          cts_score: s.ctsScore ?? null,
+        })),
+      };
+
+      const res = await apiSaveBusiness(payload, !business.registrationCompleted);
+      const savedBiz = res.business as Record<string, unknown>;
+      updateBusiness({
+        ...form,
+        businessId: String(savedBiz.business_id || form.businessId || user?.business_id || ''),
+        registrationCompleted: true,
+      });
+
+      const warnCount = res.validation_warnings?.length || 0;
+      notify(
+        warnCount > 0 ? 'warning' : 'success',
+        'Business profile saved',
+        warnCount > 0
+          ? `Persisted to your account with ${warnCount} supplier validation warning(s).`
+          : 'Your business profile is saved and synced across CarbonLens.'
+      );
+      setSavingApi(false);
+      navigate('/dashboard');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to save business profile.';
+      setFormError(`Save failed: ${msg}`);
+      notify('error', 'Save failed', msg);
+      setSavingApi(false);
+    }
   };
 
-  const addSupplier = () => {
-    if (!newSupplier.name.trim() || !newSupplier.material.trim()) return;
+  const addSupplier = async () => {
+    setSupplierError('');
+    if (!newSupplier.name.trim()) {
+      setSupplierError('Supplier name is required.');
+      return;
+    }
+    if (!newSupplier.material.trim()) {
+      setSupplierError('Material / HSN description is required.');
+      return;
+    }
+    if (newSupplier.gstin.trim() && newSupplier.gstin.trim().length !== 15) {
+      setSupplierError('Supplier GSTIN must be 15 characters (or leave blank).');
+      return;
+    }
+
     const item: SupplierSummary = {
       id: `sup-${Date.now()}`,
       name: newSupplier.name.trim(),
-      gstin: newSupplier.gstin.trim() || 'Pending',
+      gstin: newSupplier.gstin.trim().toUpperCase(),
       supplierCategory: newSupplier.supplierCategory,
       purchaseCategory: newSupplier.purchaseCategory,
       material: newSupplier.material.trim(),
@@ -220,7 +337,35 @@ export const BusinessRegistrationPage: React.FC = () => {
       annualSpendInr: Number(newSupplier.annualSpendInr) || 0,
       hasCarbonData: false,
     };
-    setField('suppliers', [...form.suppliers, item]);
+
+    if (!isDemoAccount && user) {
+      setSupplierBusy(true);
+      try {
+        const res = await apiAddSupplier({
+          id: item.id,
+          business_id: form.businessId || user.business_id,
+          name: item.name,
+          gstin: item.gstin,
+          supplier_category: item.supplierCategory,
+          purchase_category: item.purchaseCategory,
+          material: item.material,
+          purchase_quantity: item.purchaseQuantity ?? null,
+          purchase_unit: item.purchaseUnit || null,
+          annual_spend_inr: item.annualSpendInr,
+          has_carbon_data: false,
+        });
+        item.id = String(res.supplier.id || item.id);
+      } catch (err) {
+        setSupplierError(err instanceof Error ? err.message : 'Unable to save supplier.');
+        setSupplierBusy(false);
+        return;
+      }
+      setSupplierBusy(false);
+    }
+
+    const updated = [...form.suppliers, item];
+    setField('suppliers', updated);
+    updateBusiness({ suppliers: updated });
     setNewSupplier({
       name: '',
       gstin: '',
@@ -233,8 +378,20 @@ export const BusinessRegistrationPage: React.FC = () => {
     });
   };
 
-  const removeSupplier = (id: string) => {
-    setField('suppliers', form.suppliers.filter((s) => s.id !== id));
+  const removeSupplier = async (id: string) => {
+    setSupplierError('');
+    if (!isDemoAccount && user) {
+      try {
+        await apiDeleteSupplier(id);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to delete supplier.';
+        setSupplierError(msg);
+        return;
+      }
+    }
+    const updated = form.suppliers.filter((s) => s.id !== id);
+    setField('suppliers', updated);
+    updateBusiness({ suppliers: updated });
   };
 
   const estMonthlyCo2Kg =
@@ -248,7 +405,7 @@ export const BusinessRegistrationPage: React.FC = () => {
     <div>
       <PageHeader
         title="Business Registration & Profile"
-        subtitle="Simple 5-step onboarding tailored for MSME owners. All changes save immediately and personalize your estimates."
+        subtitle="Simple 5-step onboarding tailored for MSME owners. Every new account starts empty with strict per-company data isolation."
         badge={form.registrationCompleted ? 'Profile Active' : 'Draft'}
       />
 
@@ -264,7 +421,12 @@ export const BusinessRegistrationPage: React.FC = () => {
                 key={s.id}
                 type="button"
                 onClick={() => {
-                  if (s.id < step || validateStep(step)) setStep(s.id);
+                  if (s.id < step) {
+                    setFormError('');
+                    setStep(s.id);
+                  } else if (s.id === step + 1) {
+                    handleNext();
+                  }
                 }}
                 className={`flex items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors ${
                   active
@@ -303,6 +465,14 @@ export const BusinessRegistrationPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Prominent Error Banner — Never Fail Silently */}
+      {formError && (
+        <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-xs font-medium text-[#991B1B]">
+          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+          <span>{formError}</span>
+        </div>
+      )}
+
       {/* Form Card */}
       <div className="cl-card p-6 sm:p-8">
         {step === 1 && (
@@ -315,7 +485,7 @@ export const BusinessRegistrationPage: React.FC = () => {
                   className="cl-input"
                   value={form.businessName}
                   onChange={(e) => setField('businessName', e.target.value)}
-                  placeholder="e.g., Shree Ganesh Precision Forge Pvt. Ltd."
+                  placeholder="Enter your registered business name"
                 />
                 {errors.businessName && <p className="mt-1 text-xs text-[#B91C1B]">{errors.businessName}</p>}
               </div>
@@ -326,19 +496,76 @@ export const BusinessRegistrationPage: React.FC = () => {
                   className="cl-input"
                   value={form.ownerName}
                   onChange={(e) => setField('ownerName', e.target.value)}
+                  placeholder="Enter owner or manager name"
                 />
                 {errors.ownerName && <p className="mt-1 text-xs text-[#B91C1B]">{errors.ownerName}</p>}
               </div>
 
               <div>
-                <label className="cl-label">Business Email</label>
+                <label className="cl-label">Business Email *</label>
                 <input
                   type="email"
                   className="cl-input"
                   value={form.email}
+                  readOnly={Boolean(user?.email)}
                   onChange={(e) => setField('email', e.target.value)}
+                  placeholder="owner@company.in"
                 />
+                {errors.email && <p className="mt-1 text-xs text-[#B91C1B]">{errors.email}</p>}
               </div>
+
+              {needsCredentials && (
+                <>
+                  <div>
+                    <label className="cl-label">Create Password * (min. 8 chars)</label>
+                    <div className="relative">
+                      <input
+                        type={showPwd ? 'text' : 'password'}
+                        className="cl-input pr-10"
+                        value={password}
+                        onChange={(e) => {
+                          setPassword(e.target.value);
+                          if (errors.password) setErrors((p) => ({ ...p, password: '' }));
+                        }}
+                        placeholder="Minimum 8 characters"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPwd((s) => !s)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-[#94A3B8]"
+                        aria-label="Toggle password"
+                      >
+                        {showPwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                    {errors.password && <p className="mt-1 text-xs text-[#B91C1B]">{errors.password}</p>}
+                  </div>
+                  <div>
+                    <label className="cl-label">Confirm Password *</label>
+                    <div className="relative">
+                      <input
+                        type={showConfirmPwd ? 'text' : 'password'}
+                        className="cl-input pr-10"
+                        value={confirmPassword}
+                        onChange={(e) => {
+                          setConfirmPassword(e.target.value);
+                          if (errors.confirmPassword) setErrors((p) => ({ ...p, confirmPassword: '' }));
+                        }}
+                        placeholder="Re-enter password"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowConfirmPwd((s) => !s)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-[#94A3B8]"
+                        aria-label="Toggle confirm password"
+                      >
+                        {showConfirmPwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                    {errors.confirmPassword && <p className="mt-1 text-xs text-[#B91C1B]">{errors.confirmPassword}</p>}
+                  </div>
+                </>
+              )}
 
               <div>
                 <label className="cl-label">Industry Type *</label>
@@ -347,10 +574,12 @@ export const BusinessRegistrationPage: React.FC = () => {
                   value={form.industryType}
                   onChange={(e) => setField('industryType', e.target.value)}
                 >
+                  <option value="">Select your industry...</option>
                   {INDUSTRIES.map((ind) => (
                     <option key={ind} value={ind}>{ind}</option>
                   ))}
                 </select>
+                {errors.industryType && <p className="mt-1 text-xs text-[#B91C1B]">{errors.industryType}</p>}
               </div>
 
               <div>
@@ -380,7 +609,7 @@ export const BusinessRegistrationPage: React.FC = () => {
                   maxLength={15}
                   value={form.gstin}
                   onChange={(e) => setField('gstin', e.target.value.toUpperCase())}
-                  placeholder="27AABCS4821M1Z5"
+                  placeholder="Enter 15-character GSTIN"
                 />
                 {errors.gstin && <p className="mt-1 text-xs text-[#B91C1B]">{errors.gstin}</p>}
               </div>
@@ -391,17 +620,17 @@ export const BusinessRegistrationPage: React.FC = () => {
                   className="cl-input font-mono uppercase"
                   value={form.registrationNumber ?? ''}
                   onChange={(e) => setField('registrationNumber', e.target.value.toUpperCase())}
-                  placeholder="CIN-U28999MH2020PTC123456"
+                  placeholder="Enter CIN or LLPIN"
                 />
               </div>
 
               <div>
-                <label className="cl-label">Udyam Registration Number</label>
+                <label className="cl-label">Udyam Registration Number (optional)</label>
                 <input
                   className="cl-input font-mono uppercase"
                   value={form.udyamNumber}
                   onChange={(e) => setField('udyamNumber', e.target.value.toUpperCase())}
-                  placeholder="UDYAM-MH-26-0048219"
+                  placeholder="Enter Udyam number"
                 />
               </div>
             </div>
@@ -418,7 +647,7 @@ export const BusinessRegistrationPage: React.FC = () => {
                   className="cl-input"
                   value={form.city}
                   onChange={(e) => setField('city', e.target.value)}
-                  placeholder="e.g., Pune (Chakan MIDC)"
+                  placeholder="Enter city or industrial area"
                 />
                 {errors.city && <p className="mt-1 text-xs text-[#B91C1B]">{errors.city}</p>}
               </div>
@@ -455,6 +684,7 @@ export const BusinessRegistrationPage: React.FC = () => {
                   value={form.turnoverRange}
                   onChange={(e) => setField('turnoverRange', e.target.value)}
                 >
+                  <option value="">Select turnover range...</option>
                   {TURNOVER_RANGES.map((tr) => (
                     <option key={tr} value={tr}>{tr}</option>
                   ))}
@@ -465,7 +695,7 @@ export const BusinessRegistrationPage: React.FC = () => {
                 <label className="cl-label">Annual Turnover (₹ — for intensity calc)</label>
                 <input
                   type="number"
-                  min={100000}
+                  min={0}
                   step={500000}
                   className="cl-input cl-tabular"
                   value={form.annualTurnoverInr}
@@ -492,8 +722,9 @@ export const BusinessRegistrationPage: React.FC = () => {
           <div className="space-y-5">
             <h2 className="text-lg font-bold text-[#0B2F24]">3. Monthly Electricity &amp; Fuel Baseline</h2>
             <p className="text-sm text-[#475569]">
-              Approximate averages from your latest bills are fine — you can upload exact documents later.
+              Enter your monthly electricity and fuel consumption manually below. You can upload bills and invoices anytime in the standalone Document Intelligence module.
             </p>
+
             <div className="grid gap-5 sm:grid-cols-3">
               <div>
                 <label className="cl-label">Monthly Electricity (kWh)</label>
@@ -504,12 +735,13 @@ export const BusinessRegistrationPage: React.FC = () => {
                   value={form.monthlyElectricityKwh}
                   onChange={(e) => setField('monthlyElectricityKwh', Number(e.target.value))}
                 />
+                {errors.monthlyElectricityKwh && <p className="mt-1 text-xs text-[#B91C1B]">{errors.monthlyElectricityKwh}</p>}
               </div>
               <div>
                 <label className="cl-label">Effective Tariff (₹ / kWh)</label>
                 <input
                   type="number"
-                  min={1}
+                  min={0}
                   step={0.1}
                   className="cl-input cl-tabular"
                   value={form.electricityTariffInr}
@@ -523,14 +755,15 @@ export const BusinessRegistrationPage: React.FC = () => {
                 <label className="cl-label">Average Power Factor (PF)</label>
                 <input
                   type="number"
-                  min={0.5}
+                  min={0}
                   max={1}
                   step={0.01}
                   className="cl-input cl-tabular"
                   value={form.powerFactor}
                   onChange={(e) => setField('powerFactor', Number(e.target.value))}
                 />
-                {form.powerFactor < 0.99 && (
+                {errors.powerFactor && <p className="mt-1 text-xs text-[#B91C1B]">{errors.powerFactor}</p>}
+                {form.powerFactor > 0 && form.powerFactor < 0.99 && (
                   <p className="mt-1 text-xs font-medium text-[#B45309]">
                     Below 0.99 — may attract DISCOM reactive penalty.
                   </p>
@@ -562,7 +795,7 @@ export const BusinessRegistrationPage: React.FC = () => {
                 <input
                   type="month"
                   className="cl-input"
-                  value={form.reportingPeriod ?? '2026-12'}
+                  value={form.reportingPeriod ?? ''}
                   onChange={(e) => setField('reportingPeriod', e.target.value)}
                 />
               </div>
@@ -594,11 +827,11 @@ export const BusinessRegistrationPage: React.FC = () => {
                   Live Scope 1 + 2 Screening Estimate
                 </div>
                 <div className="text-xs text-[#475569]">
-                  Based on CEA v22.0 (0.675 kg CO₂/kWh) &amp; IPCC/DEFRA fuel defaults
+                  {form.monthlyElectricityKwh.toLocaleString('en-IN')} kWh × 0.675 kg CO₂/kWh (CEA v22.0) + IPCC/DEFRA fuels
                 </div>
               </div>
               <div className="font-display text-2xl font-bold text-[#0B2F24] cl-tabular">
-                {(estMonthlyCo2Kg / 1000).toFixed(2)} tCO₂e / mo
+                {estMonthlyCo2Kg.toFixed(1)} kg CO₂e / mo
               </div>
             </div>
           </div>
@@ -608,7 +841,7 @@ export const BusinessRegistrationPage: React.FC = () => {
           <div className="space-y-6">
             <div>
               <h2 className="text-lg font-bold text-[#0B2F24]">4. Production Output &amp; Key Suppliers</h2>
-              <div className="mt-4 grid gap-5 sm:grid-cols-2">
+              <div className="mt-4 grid gap-5 sm:grid-cols-3">
                 <div>
                   <label className="cl-label">Monthly Production Output</label>
                   <input
@@ -618,6 +851,7 @@ export const BusinessRegistrationPage: React.FC = () => {
                     value={form.productionOutputMonthly}
                     onChange={(e) => setField('productionOutputMonthly', Number(e.target.value))}
                   />
+                  {errors.productionOutputMonthly && <p className="mt-1 text-xs text-[#B91C1B]">{errors.productionOutputMonthly}</p>}
                 </div>
                 <div>
                   <label className="cl-label">Production Unit</label>
@@ -625,14 +859,31 @@ export const BusinessRegistrationPage: React.FC = () => {
                     className="cl-input"
                     value={form.productionUnit}
                     onChange={(e) => setField('productionUnit', e.target.value)}
-                    placeholder="e.g., tonnes forged parts / pieces / metres"
+                    placeholder="e.g., units / tonnes / pieces / metres"
+                  />
+                </div>
+                <div>
+                  <label className="cl-label">Monthly Orders (separate from units)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    className="cl-input cl-tabular"
+                    value={form.monthlyOrders ?? 0}
+                    onChange={(e) => setField('monthlyOrders', Number(e.target.value))}
                   />
                 </div>
               </div>
             </div>
 
             <div className="border-t border-[#E2E8E4] pt-5">
-              <h3 className="text-sm font-bold text-[#0B2F24] mb-3">Major Upstream Suppliers (Scope 3)</h3>
+              <h3 className="text-sm font-bold text-[#0B2F24] mb-3">
+                Major Upstream Suppliers (Scope 3) — {form.suppliers.length} added
+              </h3>
+              {supplierError && (
+                <div className="mb-3 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs text-[#991B1B]">
+                  {supplierError}
+                </div>
+              )}
               <div className="overflow-x-auto rounded-lg border border-[#E2E8E4]">
                 <table className="w-full text-left text-sm">
                   <thead className="bg-[#F2F5F1] text-xs font-semibold uppercase tracking-wide text-[#475569]">
@@ -645,33 +896,41 @@ export const BusinessRegistrationPage: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E5E7EB]">
-                    {form.suppliers.map((s) => (
-                      <tr key={s.id} className="bg-white">
-                        <td className="px-4 py-3">
-                          <div className="font-semibold text-[#0B2F24]">{s.name}</div>
-                          <div className="font-mono text-[11px] text-[#64748B]">{s.gstin}</div>
-                        </td>
-                        <td className="px-4 py-3 text-[#475569]">{s.material}</td>
-                        <td className="px-4 py-3 font-medium cl-tabular">{formatInr(s.annualSpendInr, true)}</td>
-                        <td className="px-4 py-3">
-                          {s.hasCarbonData ? (
-                            <Badge variant="teal">Available ({s.ctsScore}/100)</Badge>
-                          ) : (
-                            <Badge variant="amber">Pending</Badge>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          <button
-                            type="button"
-                            onClick={() => removeSupplier(s.id)}
-                            className="rounded p-1.5 text-[#94A3B8] hover:bg-[#FEF2F2] hover:text-[#B91C1B]"
-                            aria-label="Remove supplier"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
+                    {form.suppliers.length === 0 ? (
+                      <tr className="bg-white">
+                        <td colSpan={5} className="px-4 py-6 text-center text-xs text-[#64748B]">
+                          No suppliers added yet. Add your suppliers below — each supplier is isolated strictly to your company.
                         </td>
                       </tr>
-                    ))}
+                    ) : (
+                      form.suppliers.map((s) => (
+                        <tr key={s.id} className="bg-white">
+                          <td className="px-4 py-3">
+                            <div className="font-semibold text-[#0B2F24]">{s.name}</div>
+                            <div className="font-mono text-[11px] text-[#64748B]">{s.gstin || 'No GSTIN'}</div>
+                          </td>
+                          <td className="px-4 py-3 text-[#475569]">{s.material}</td>
+                          <td className="px-4 py-3 font-medium cl-tabular">{formatInr(s.annualSpendInr, true)}</td>
+                          <td className="px-4 py-3">
+                            {s.hasCarbonData ? (
+                              <Badge variant="teal">Available ({s.ctsScore}/100)</Badge>
+                            ) : (
+                              <Badge variant="amber">Pending</Badge>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            <button
+                              type="button"
+                              onClick={() => removeSupplier(s.id)}
+                              className="rounded p-1.5 text-[#94A3B8] hover:bg-[#FEF2F2] hover:text-[#B91C1B]"
+                              aria-label="Remove supplier"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -680,24 +939,26 @@ export const BusinessRegistrationPage: React.FC = () => {
               <div className="mt-4 grid gap-3 sm:grid-cols-5 items-end rounded-lg border border-dashed border-[#D1D5DB] bg-[#F8FAF7] p-3.5">
                 <input
                   className="cl-input text-xs"
-                  placeholder="Supplier name"
+                  placeholder="Supplier name *"
                   value={newSupplier.name}
                   onChange={(e) => setNewSupplier((p) => ({ ...p, name: e.target.value }))}
                 />
                 <input
-                  className="cl-input text-xs font-mono"
-                  placeholder="GSTIN"
+                  className="cl-input text-xs font-mono uppercase"
+                  maxLength={15}
+                  placeholder="GSTIN (15 chars)"
                   value={newSupplier.gstin}
                   onChange={(e) => setNewSupplier((p) => ({ ...p, gstin: e.target.value.toUpperCase() }))}
                 />
                 <input
                   className="cl-input text-xs"
-                  placeholder="Material & HSN"
+                  placeholder="Material & HSN *"
                   value={newSupplier.material}
                   onChange={(e) => setNewSupplier((p) => ({ ...p, material: e.target.value }))}
                 />
                 <input
                   type="number"
+                  min={0}
                   className="cl-input text-xs"
                   placeholder="Annual spend (₹)"
                   value={newSupplier.annualSpendInr}
@@ -705,10 +966,11 @@ export const BusinessRegistrationPage: React.FC = () => {
                 />
                 <button
                   type="button"
+                  disabled={supplierBusy}
                   onClick={addSupplier}
                   className="cl-btn-secondary py-2 text-xs"
                 >
-                  <Plus className="h-3.5 w-3.5" /> Add Supplier
+                  <Plus className="h-3.5 w-3.5" /> {supplierBusy ? 'Adding...' : 'Add Supplier'}
                 </button>
               </div>
             </div>
@@ -720,14 +982,15 @@ export const BusinessRegistrationPage: React.FC = () => {
             <h2 className="text-lg font-bold text-[#0B2F24]">5. Review &amp; Confirm Business Profile</h2>
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {[
-                { k: 'Business Name', v: form.businessName },
+                { k: 'Business Name', v: form.businessName || '—' },
+                { k: 'Owner / Email', v: `${form.ownerName || '—'} · ${form.email || '—'}` },
                 { k: 'MSME Category', v: `${form.msmeCategory} Enterprise` },
-                { k: 'Industry', v: form.industryType },
-                { k: 'Location', v: `${form.city}, ${form.state}` },
+                { k: 'Industry', v: form.industryType || '—' },
+                { k: 'Location', v: `${form.city || '—'}, ${form.state}` },
                 { k: 'GSTIN / Udyam', v: `${form.gstin || '—'} · ${form.udyamNumber || '—'}` },
-                { k: 'Workforce / Turnover', v: `${form.employees} staff · ${form.turnoverRange}` },
+                { k: 'Workforce / Turnover', v: `${form.employees} staff · ${form.turnoverRange || '—'}` },
                 { k: 'Monthly Electricity', v: `${form.monthlyElectricityKwh.toLocaleString('en-IN')} kWh @ ₹${form.electricityTariffInr}/kWh` },
-                { k: 'Monthly Fuels', v: `${form.monthlyDieselLitres} L Diesel · ${form.monthlyLpgKg} kg LPG · ${form.monthlyPngScm} SCM PNG` },
+                { k: 'Monthly Fuels', v: `${form.monthlyDieselLitres} L Diesel · ${form.monthlyPetrolLitres ?? 0} L Petrol · ${form.monthlyLpgKg} kg LPG · ${form.monthlyPngScm} SCM PNG` },
                 { k: 'Production & Suppliers', v: `${form.productionOutputMonthly} ${form.productionUnit}/mo · ${form.suppliers.length} suppliers` },
               ].map((item) => (
                 <div key={item.k} className="rounded-lg border border-[#E2E8E4] bg-[#F8FAF7] p-4">
@@ -745,8 +1008,11 @@ export const BusinessRegistrationPage: React.FC = () => {
         <div className="mt-8 flex items-center justify-between border-t border-[#E2E8E4] pt-5">
           <button
             type="button"
-            disabled={step === 1}
-            onClick={() => setStep((s) => Math.max(1, s - 1))}
+            disabled={step === 1 || savingApi}
+            onClick={() => {
+              setFormError('');
+              setStep((s) => Math.max(1, s - 1));
+            }}
             className="cl-btn-secondary"
           >
             <ChevronLeft className="h-4 w-4" />
@@ -754,14 +1020,30 @@ export const BusinessRegistrationPage: React.FC = () => {
           </button>
 
           {step < 5 ? (
-            <button type="button" onClick={handleNext} className="cl-btn-primary">
-              Save &amp; Continue
-              <ChevronRight className="h-4 w-4" />
+            <button type="button" disabled={savingApi} onClick={handleNext} className="cl-btn-primary">
+              {savingApi ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" /> Saving...
+                </>
+              ) : (
+                <>
+                  Save &amp; Continue
+                  <ChevronRight className="h-4 w-4" />
+                </>
+              )}
             </button>
           ) : (
-            <button type="button" onClick={handleSaveFinal} className="cl-btn-teal">
-              <CheckCircle2 className="h-4 w-4" />
-              Save Profile &amp; Go to Dashboard
+            <button type="button" disabled={savingApi} onClick={handleSaveFinal} className="cl-btn-teal">
+              {savingApi ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" /> Saving Profile...
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="h-4 w-4" />
+                  Save Profile &amp; Go to Dashboard
+                </>
+              )}
             </button>
           )}
         </div>

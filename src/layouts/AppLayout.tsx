@@ -53,13 +53,17 @@ const NAV_ITEMS: NavItem[] = [
 export const AppLayout: React.FC = () => {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const { business, trustScore, backendHealth, setCopilotOpen, logout, notify, runFullDemoFlow } = useCarbonLens();
+  const { business, user, isDemoAccount, trustScore, backendHealth, setCopilotOpen, logout, notify, runFullDemoFlow } = useCarbonLens();
   const navigate = useNavigate();
 
-  const handleLogout = () => {
-    logout();
-    notify('info', 'Signed out', 'Returned to the CarbonLens landing page.');
-    navigate('/');
+  const visibleNavItems = user?.role === 'admin'
+    ? [{ label: 'Admin Dashboard', to: '/admin', icon: ShieldCheck, badge: 'ADMIN' }, ...NAV_ITEMS]
+    : NAV_ITEMS;
+
+  const handleLogout = async () => {
+    await logout();
+    notify('info', 'Signed out', 'Session ended and local cache cleared.');
+    navigate('/login');
   };
 
   const handleLoadDemo = () => {
@@ -69,7 +73,7 @@ export const AppLayout: React.FC = () => {
 
   const renderNavLinks = (onSelect?: () => void) => (
     <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
-      {NAV_ITEMS.map((item) => {
+      {visibleNavItems.map((item) => {
         const Icon = item.icon;
         return (
           <NavLink
@@ -147,15 +151,17 @@ export const AppLayout: React.FC = () => {
               <div className="mt-2 flex items-center gap-1.5 text-[10px] font-medium text-[#A7F3D0]/85 border-t border-white/10 pt-2">
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${
-                    backendHealth ? 'bg-[#00A676]' : 'bg-[#D4AF37]'
+                    user ? 'bg-[#00A676]' : 'bg-[#D4AF37]'
                   }`}
                 />
-                <span>
-                  {backendHealth
-                    ? backendHealth.storage.storage_mode === 'mongodb'
-                      ? 'API: MongoDB'
-                      : 'API: Local JSON'
-                    : 'Mode: Browser Local'}
+                <span className="truncate">
+                  {user
+                    ? `${user.email} (${user.role})`
+                    : isDemoAccount
+                    ? 'Illustrative Demo Account'
+                    : backendHealth
+                    ? 'Connected'
+                    : 'Offline'}
                 </span>
               </div>
             </div>

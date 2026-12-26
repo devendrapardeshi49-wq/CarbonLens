@@ -56,8 +56,8 @@ class BusinessProfileIn(BaseModel):
     # Operational energy & fuel
     electricity_kwh: float = Field(default=0, ge=0)
     electricity_unit: str = "kWh"
-    electricity_tariff_inr: float = Field(default=9.2, gt=0)
-    power_factor: float = Field(default=0.95, gt=0, le=1.0)
+    electricity_tariff_inr: float = Field(default=0, ge=0)
+    power_factor: float = Field(default=0, ge=0, le=1.0)
     diesel_litres: float = Field(default=0, ge=0)
     petrol_litres: float = Field(default=0, ge=0)
     lpg_kg: float = Field(default=0, ge=0)

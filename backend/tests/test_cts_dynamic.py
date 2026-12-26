@@ -23,8 +23,10 @@ UPLOAD_TEST_DIR = TEST_DATA_DIR / "uploads"
 UPLOAD_TEST_DIR.mkdir(parents=True, exist_ok=True)
 
 sys.path.insert(0, str(PROJECT_ROOT / "backend"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import app.storage as st  # noqa: E402
 import app.main as main_mod  # noqa: E402
+from auth_helpers import bootstrap_admin_headers  # noqa: E402
 from ml.services.trust_score import (  # noqa: E402
     WEIGHTS,
     compute_carbon_trust_score,
@@ -42,9 +44,12 @@ def _isolate_storage():
     orig_upload = main_mod.UPLOAD_DIR
     main_mod.storage = st.StorageManager(json_path=DB_FILE, mongo_uri="")
     main_mod.UPLOAD_DIR = UPLOAD_TEST_DIR
+    client.headers.clear()
+    client.headers.update(bootstrap_admin_headers(client, main_mod.storage))
     try:
         yield
     finally:
+        client.headers.clear()
         main_mod.storage = orig_storage
         main_mod.UPLOAD_DIR = orig_upload
 

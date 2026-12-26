@@ -14,6 +14,9 @@ PORT: int = int(os.getenv("CARBONLENS_PORT", "8000"))
 
 MONGODB_URI: str = os.getenv("MONGODB_URI", "").strip()
 MONGODB_DB: str = os.getenv("MONGODB_DB", "carbonlens").strip()
+ALLOW_LOCAL_JSON_IN_PROD: bool = (
+    os.getenv("ALLOW_LOCAL_JSON_IN_PROD", "false").strip().lower() == "true"
+)
 
 UPLOAD_DIR: Path = Path(os.getenv("UPLOAD_DIR", str(BACKEND_ROOT / "data" / "uploads")))
 if not UPLOAD_DIR.is_absolute():
@@ -38,6 +41,17 @@ CORS_ORIGINS: list[str] = [
 ]
 
 TESSERACT_CMD: str = os.getenv("TESSERACT_CMD", "").strip()
+
+# Server-side Vision/OCR API keys (NEVER expose these to the frontend)
+GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
+OPENAI_API_KEY: str = os.getenv("OPENAI_API_KEY", "").strip()
+VISION_OCR_MODEL: str = os.getenv("VISION_OCR_MODEL", "").strip()
+
+# Admin bootstrap credentials & JWT secret (NEVER hardcoded — set in backend/.env)
+ADMIN_EMAIL: str = os.getenv("ADMIN_EMAIL", "").strip().lower()
+ADMIN_PASSWORD: str = os.getenv("ADMIN_PASSWORD", "").strip()
+JWT_SECRET_KEY: str = os.getenv("JWT_SECRET_KEY", "").strip()
+SESSION_TTL_HOURS: int = int(os.getenv("SESSION_TTL_HOURS", "24"))
 
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 LOCAL_DB_PATH.parent.mkdir(parents=True, exist_ok=True)

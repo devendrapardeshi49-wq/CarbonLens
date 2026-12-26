@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from .config import LOCAL_DB_PATH, MONGODB_DB, MONGODB_URI
+from .config import ALLOW_LOCAL_JSON_IN_PROD, ENV, LOCAL_DB_PATH, MONGODB_DB, MONGODB_URI
 from .factors import EMISSION_FACTORS
 
 COLLECTIONS = [
@@ -29,6 +29,9 @@ COLLECTIONS = [
     "carbontwin_scenarios",
     "action_items",
     "passport_shares",
+    "orders",
+    "users",
+    "sessions",
 ]
 
 
@@ -46,17 +49,35 @@ def _default_db() -> dict:
         "carbontwin_scenarios": [],
         "action_items": [],
         "passport_shares": [],
+        "orders": [],
+        "users": [],
+        "sessions": [],
     }
 
 
 class StorageManager:
-    def __init__(self, json_path: Path = LOCAL_DB_PATH, mongo_uri: str = MONGODB_URI, mongo_db_name: str = MONGODB_DB):
+    def __init__(
+        self,
+        json_path: Path = LOCAL_DB_PATH,
+        mongo_uri: str = MONGODB_URI,
+        mongo_db_name: str = MONGODB_DB,
+        env: str = ENV,
+        allow_local_json_in_prod: bool = ALLOW_LOCAL_JSON_IN_PROD,
+    ):
         self._lock = threading.Lock()
         self.json_path = json_path
+        self.env = env.strip().lower()
         self.mode = "local_json_dev"
         self.mongo_client = None
         self.mongo_db = None
         self.mongo_error_type: Optional[str] = None
+
+        is_prod = self.env == "production"
+        if is_prod and not mongo_uri and not allow_local_json_in_prod:
+            raise RuntimeError(
+                "MONGODB_URI is required when CARBONLENS_ENV=production. "
+                "Refusing to silently fall back to ephemeral local JSON storage."
+            )
 
         if mongo_uri:
             try:
@@ -82,15 +103,30 @@ class StorageManager:
                 self.mongo_db["passport_shares"].create_index("id", unique=True)
                 self.mongo_db["passport_shares"].create_index("share_token", unique=True)
                 self.mongo_db["passport_shares"].create_index("business_id")
+                self.mongo_db["orders"].create_index("id", unique=True)
+                self.mongo_db["orders"].create_index("business_id")
+                self.mongo_db["orders"].create_index("company_id")
+                self.mongo_db["suppliers"].create_index("company_id")
+                self.mongo_db["documents"].create_index("company_id")
+                self.mongo_db["carbon_calculations"].create_index("company_id")
+                self.mongo_db["users"].create_index("id", unique=True)
+                self.mongo_db["users"].create_index("email", unique=True)
+                self.mongo_db["sessions"].create_index("token_hash", unique=True)
+                self.mongo_db["sessions"].create_index("user_id")
                 # Seed emission factors if empty
                 if self.mongo_db["emission_factors"].count_documents({}) == 0:
                     self.mongo_db["emission_factors"].insert_many(list(EMISSION_FACTORS))
             except Exception as exc:
-                # Clearly fall back to local persistent JSON dev storage (redacted error type only)
-                self.mode = "local_json_dev"
                 self.mongo_error_type = type(exc).__name__
                 self.mongo_client = None
                 self.mongo_db = None
+                if is_prod and not allow_local_json_in_prod:
+                    raise RuntimeError(
+                        f"Failed to connect to MongoDB in production ({self.mongo_error_type}). "
+                        "Refusing to silently fall back to ephemeral local JSON storage."
+                    ) from exc
+                # Clearly fall back to local persistent JSON dev storage (redacted error type only)
+                self.mode = "local_json_dev"
 
         if self.mode == "local_json_dev":
             self._ensure_json()

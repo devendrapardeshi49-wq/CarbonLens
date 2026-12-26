@@ -14,8 +14,10 @@ UPLOAD_TEST_DIR = TEST_DATA_DIR / "uploads"
 UPLOAD_TEST_DIR.mkdir(parents=True, exist_ok=True)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import app.storage as st  # noqa: E402
 import app.main as main_mod  # noqa: E402
+from auth_helpers import signup_owner_headers  # noqa: E402
 
 client = TestClient(main_mod.app)
 
@@ -28,9 +30,17 @@ def _isolate_storage():
     orig_upload = main_mod.UPLOAD_DIR
     main_mod.storage = st.StorageManager(json_path=DB_FILE, mongo_uri="")
     main_mod.UPLOAD_DIR = UPLOAD_TEST_DIR
+    client.headers.clear()
+    owner_headers, _owner_biz = signup_owner_headers(
+        client,
+        email="api-owner@carbonlens.test",
+        name="API Test Owner",
+    )
+    client.headers.update(owner_headers)
     try:
         yield
     finally:
+        client.headers.clear()
         main_mod.storage = orig_storage
         main_mod.UPLOAD_DIR = orig_upload
 

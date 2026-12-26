@@ -26,7 +26,16 @@ export type PriorityLevel = 'Critical' | 'High' | 'Medium' | 'Low';
 
 export type TaskStatus = 'Not Started' | 'In Progress' | 'Completed';
 
-export type ExtractionMethod = 'pdf_text' | 'image_ocr' | 'csv_text' | 'demo_sample' | 'manual';
+export type ExtractionMethod =
+  | 'pdf_text'
+  | 'image_ocr'
+  | 'csv_text'
+  | 'demo_sample'
+  | 'manual'
+  | 'vision_api_gemini'
+  | 'vision_api_openai'
+  | 'pypdf_text'
+  | 'pytesseract_ocr';
 
 export interface SupplierSummary {
   id: string;
@@ -45,6 +54,7 @@ export interface SupplierSummary {
 export interface BusinessProfile {
   businessId?: string;
   businessName: string;
+  businessType?: string;
   registrationNumber?: string;
   ownerName: string;
   email: string;
@@ -68,6 +78,7 @@ export interface BusinessProfile {
   notApplicableCategories?: Record<string, string>;
   productionOutputMonthly: number;
   productionUnit: string;
+  monthlyOrders?: number;
   roofAreaSqFt: number;
   suppliers: SupplierSummary[];
   registrationCompleted: boolean;
@@ -335,11 +346,14 @@ export interface OrderCarbonRecord {
   partNumber: string;
   quantity: number;
   materialFactorId: string;
-  materialWeightPerPartKg: number;
-  productionSharePct: number; // % of monthly plant energy allocated to this order
+  materialWeightPerPartKg: number; // Finished part weight (kg)
+  billetInputWeightPerPartKg?: number; // Gross billet input weight per part (used for material CO2e)
+  freightTonneKm?: number; // Total order freight (tonnes × km)
+  productionSharePct: number; // % of monthly plant energy allocated to this order (rounded to 1 decimal)
   materialCo2eKg: number;
   electricityCo2eKg: number;
   fuelCo2eKg: number;
+  freightCo2eKg?: number;
   totalOrderCo2eKg: number;
   perPartCo2eKg: number;
   trustScoreSnapshot: number;

@@ -24,7 +24,7 @@ import {
 import { formatCo2e, formatInr } from '../utils/calculations';
 
 export const RecommendationsPage: React.FC = () => {
-  const { business, backendHealth, notify } = useCarbonLens();
+  const { business, user, isDemoAccount, recommendations, tasks, addTask, backendHealth, notify } = useCarbonLens();
   const navigate = useNavigate();
 
   const [bundle, setBundle] = useState<RecommendationsBundleDto | null>(null);
@@ -34,10 +34,12 @@ export const RecommendationsPage: React.FC = () => {
   const [selectedRec, setSelectedRec] = useState<DynamicRecommendationDto | null>(null);
   const [useSgewDemo, setUseSgewDemo] = useState(false);
 
-  const activeBizId = useSgewDemo ? 'SGEW-DEMO-001' : (business.businessId || 'BIZ-SG-FORGE-001');
+  const ownBizId = business.businessId || user?.business_id || '';
+  const activeBizId = useSgewDemo ? 'SGEW-DEMO-001' : ownBizId;
+  const canCallApi = Boolean(backendHealth && user && !isDemoAccount && activeBizId);
 
   const loadRecommendations = async (forceSgew = useSgewDemo) => {
-    if (!backendHealth) return;
+    if (!canCallApi) return;
     setLoading(true);
     try {
       const bizData = forceSgew
@@ -56,7 +58,7 @@ export const RecommendationsPage: React.FC = () => {
             roof_area_sq_ft: 18000,
           }
         : {
-            business_id: business.businessId || 'BIZ-SG-FORGE-001',
+            business_id: ownBizId,
             business_name: business.businessName,
             industry_type: business.industryType,
             electricity_kwh: business.monthlyElectricityKwh,
@@ -83,11 +85,86 @@ export const RecommendationsPage: React.FC = () => {
     }
   };
 
+  const buildDemoBundle = (): RecommendationsBundleDto => {
+    const mapped: DynamicRecommendationDto[] = recommendations.map((r) => {
+      const maint = Math.round(r.estimatedInvestmentInr * 0.02);
+      const net = r.expectedAnnualSavingsInr;
+      const paybackYrs = net > 0 ? Math.round((r.estimatedInvestmentInr / net) * 100) / 100 : null;
+      return {
+        id: r.id,
+        title: r.title,
+        category: r.category,
+        problem_identified: `${r.category} optimization opportunity based on live plant baseline.`,
+        why_recommended: r.whySuggested,
+        current_baseline: `${business.monthlyElectricityKwh.toLocaleString('en-IN')} kWh/mo · ${business.monthlyDieselLitres} L diesel · ${business.monthlyLpgKg} kg LPG`,
+        estimated_reduction_kg_per_year: r.expectedReductionKgPerYear,
+        estimated_annual_savings_inr: net,
+        estimated_gross_savings_inr: net + maint,
+        annual_electricity_savings_inr: r.category === 'Fuel' ? 0 : net,
+        annual_fuel_savings_inr: r.category === 'Fuel' ? net : 0,
+        annual_maintenance_cost_inr: maint,
+        tariff_penalty_savings_inr: r.tariffOrPenaltySavingsInr ?? 0,
+        initial_investment_inr: r.estimatedInvestmentInr,
+        roi_percent: r.roiPercent,
+        payback_years: paybackYrs,
+        payback_months: r.paybackMonths,
+        five_year_cumulative_savings_inr: Math.round(net * 5 - r.estimatedInvestmentInr),
+        implementation_difficulty: r.implementationDifficulty,
+        confidence_level: 'Medium (DEMO)',
+        assumptions_and_methodology: r.confidenceNote,
+        emission_factor_reference: r.sourceBenchmark,
+        engine_type: 'rule_based_demo',
+        priority_label: r.priority,
+        ranking_reasons: [r.roiPercent >= 100 ? 'Strong financial ROI' : 'High CO₂e impact', r.implementationDifficulty === 'Low' ? 'Low-effort retrofit' : 'Strategic upgrade'],
+        is_estimate: true,
+        is_achieved: false,
+      };
+    });
+    const byRoi = [...mapped].sort((a, b) => (b.roi_percent ?? -999) - (a.roi_percent ?? -999)).slice(0, 3);
+    const byCo2 = [...mapped].sort((a, b) => b.estimated_reduction_kg_per_year - a.estimated_reduction_kg_per_year).slice(0, 3);
+    const byPay = [...mapped].filter((x) => x.payback_months !== null).sort((a, b) => (a.payback_months ?? 999) - (b.payback_months ?? 999)).slice(0, 3);
+    return {
+      business_id: business.businessId || 'DEMO-SGEW-001',
+      generated_at: new Date().toISOString(),
+      engine_type: 'rule_based_demo',
+      engine_note: 'DEMO DATA — Rule-based engineering estimates computed from Shree Ganesh Engineering Works baseline.',
+      baseline_summary: {
+        monthly_electricity_kwh: business.monthlyElectricityKwh,
+        annual_electricity_kwh: business.monthlyElectricityKwh * 12,
+        effective_tariff_inr_per_kwh: business.electricityTariffInr,
+        annual_electricity_bill_inr: Math.round(business.monthlyElectricityKwh * 12 * business.electricityTariffInr),
+        power_factor: business.powerFactor,
+        monthly_diesel_litres: business.monthlyDieselLitres,
+        monthly_petrol_litres: business.monthlyPetrolLitres ?? 0,
+        monthly_lpg_kg: business.monthlyLpgKg,
+        monthly_production: business.productionOutputMonthly,
+        production_unit: business.productionUnit,
+        energy_intensity_kwh_per_unit: business.productionOutputMonthly > 0 ? Math.round((business.monthlyElectricityKwh / business.productionOutputMonthly) * 100) / 100 : null,
+      },
+      missing_data_needed: [],
+      count: mapped.length,
+      recommendations: mapped,
+      rankings: {
+        best_financial_return: byRoi.map((x) => ({ id: x.id, title: x.title, metric: `${x.roi_percent}% ROI`, reason: 'Highest annual return on investment.' })),
+        highest_carbon_reduction: byCo2.map((x) => ({ id: x.id, title: x.title, metric: `${(x.estimated_reduction_kg_per_year / 1000).toFixed(1)} t/yr`, reason: 'Largest annual CO₂e abatement.' })),
+        fastest_payback: byPay.map((x) => ({ id: x.id, title: x.title, metric: `${x.payback_months} mo`, reason: 'Fastest capital recovery period.' })),
+      },
+    };
+  };
+
   useEffect(() => {
-    if (backendHealth) loadRecommendations(useSgewDemo);
+    if (isDemoAccount) {
+      setBundle(buildDemoBundle());
+      setTrackedRecIds(new Set(tasks.map((t) => t.recommendationId || '').filter(Boolean)));
+      return;
+    }
+    if (canCallApi) loadRecommendations(useSgewDemo);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    backendHealth,
+    isDemoAccount,
+    canCallApi,
+    recommendations,
+    tasks,
     business.businessId,
     business.monthlyElectricityKwh,
     business.electricityTariffInr,
@@ -105,8 +182,31 @@ export const RecommendationsPage: React.FC = () => {
   const filtered = categoryFilter === 'All' ? recs : recs.filter((r) => r.category === categoryFilter);
 
   const handleAddToTracker = async (rec: DynamicRecommendationDto) => {
-    if (!backendHealth) {
-      notify('warning', 'Backend offline', 'Start FastAPI on port 8000 to save actions.');
+    if (isDemoAccount) {
+      if (trackedRecIds.has(rec.id)) {
+        notify('info', 'Already in Action Tracker', `"${rec.title}" is already tracked.`);
+        return;
+      }
+      addTask({
+        id: `task-demo-${Date.now()}`,
+        recommendationId: rec.id,
+        title: rec.title,
+        owner: 'Unassigned (Demo)',
+        targetDate: '2027-06-30',
+        status: 'Not Started',
+        estimatedSavingsInr: rec.estimated_annual_savings_inr,
+        actualSavingsInr: 0,
+        estimatedReductionKg: rec.estimated_reduction_kg_per_year,
+        actualReductionKg: 0,
+        progressPercent: 0,
+        notes: 'DEMO DATA — Added from Recommendations.',
+      });
+      setTrackedRecIds((prev) => new Set(prev).add(rec.id));
+      notify('success', 'Added to Demo Action Tracker', 'You can track & update its status anytime.');
+      return;
+    }
+    if (!canCallApi) {
+      notify('warning', 'Sign in required', 'Start FastAPI on port 8000 and sign in to save actions.');
       return;
     }
     if (trackedRecIds.has(rec.id)) {

@@ -42,6 +42,8 @@ export interface BackendHealth {
   ocr: {
     pypdf_available: boolean;
     tesseract_binary_found: boolean;
+    vision_api_configured?: boolean;
+    vision_provider?: string | null;
     status_note: string;
   };
 }
@@ -84,19 +86,255 @@ export interface CarbonCalculationDto {
   notes: string;
 }
 
+const AUTH_TOKEN_KEY = 'carbonlens_auth_token';
+
+export function getAuthToken(): string | null {
+  try {
+    return localStorage.getItem(AUTH_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setAuthToken(token: string | null): void {
+  try {
+    if (token) localStorage.setItem(AUTH_TOKEN_KEY, token);
+    else localStorage.removeItem(AUTH_TOKEN_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export interface AuthUserDto {
+  id: string;
+  email: string;
+  name: string;
+  role: 'owner' | 'admin';
+  business_id: string | null;
+  login_count: number;
+  last_login_at: string | null;
+  created_at: string | null;
+}
+
+export interface AdminOverviewDto {
+  total_users: number;
+  total_logins: number;
+  last_login_at: string | null;
+  registered_businesses: number;
+  active_businesses: number;
+  inactive_businesses: number;
+  total_monthly_emissions_kg: number;
+  total_supplier_spend_inr: number;
+  total_orders: number;
+  total_documents: number;
+  total_documents_verified: number;
+  recent_logins: {
+    user_id: string;
+    name: string;
+    email: string;
+    role: string;
+    business_id: string | null;
+    login_count: number;
+    last_login_at: string | null;
+  }[];
+  recent_registrations: {
+    business_id: string;
+    business_name: string;
+    owner_email: string;
+    registration_completed: boolean;
+    created_at: string | null;
+  }[];
+  diagnostics?: {
+    storage: BackendHealth['storage'];
+    ocr: BackendHealth['ocr'];
+  };
+  businesses: {
+    business_id: string;
+    company_id: string;
+    business_name: string;
+    owner_user_id: string | null;
+    owner_name: string;
+    owner_email: string;
+    industry_type: string;
+    city: string;
+    state: string;
+    is_active: boolean;
+    electricity_kwh: number;
+    electricity_tariff_inr: number;
+    energy_spend_inr: number;
+    diesel_litres: number;
+    petrol_litres: number;
+    lpg_kg: number;
+    png_scm: number;
+    monthly_emissions_kg: number;
+    electricity_emissions_kg: number;
+    fuel_emissions_kg: number;
+    production_quantity: number;
+    production_unit: string;
+    orders_count: number;
+    suppliers_count: number;
+    total_supplier_spend_inr: number;
+    documents_count: number;
+    documents_verified_count: number;
+    cts_score: number | null;
+    registration_completed: boolean;
+    created_at: string | null;
+    login_count: number;
+    last_login_at: string | null;
+  }[];
+}
+
+export interface AdminBusinessDetailDto {
+  read_only: boolean;
+  company_id: string;
+  business: Record<string, unknown>;
+  owner: AuthUserDto | null;
+  suppliers: Record<string, unknown>[];
+  documents: Record<string, unknown>[];
+  orders: Record<string, unknown>[];
+  calculations: Record<string, unknown>[];
+  trust_score: Record<string, unknown> | null;
+}
+
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_CONFIG.baseUrl}${url}`, init);
+  const token = getAuthToken();
+  const headers = new Headers(init?.headers || {});
+  if (token && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+  const res = await fetch(`${API_CONFIG.baseUrl}${url}`, { ...init, headers });
   if (!res.ok) {
     let detail = `Request failed (${res.status})`;
     try {
       const errBody = await res.json();
-      if (errBody?.detail) detail = typeof errBody.detail === 'string' ? errBody.detail : JSON.stringify(errBody.detail);
+      if (errBody?.detail) {
+        if (typeof errBody.detail === 'string') {
+          detail = errBody.detail;
+        } else if (Array.isArray(errBody.detail)) {
+          detail = errBody.detail
+            .map((item: { loc?: unknown[]; msg?: string }) => {
+              const field = Array.isArray(item.loc)
+                ? String(item.loc.filter((x) => x !== 'body').join('.'))
+                : '';
+              return field ? `${field}: ${item.msg || 'invalid value'}` : String(item.msg || 'invalid value');
+            })
+            .join('; ');
+        } else {
+          detail = JSON.stringify(errBody.detail);
+        }
+      }
     } catch {
       // ignore non-json error
     }
     throw new Error(detail);
   }
   return res.json() as Promise<T>;
+}
+
+export async function apiSignup(payload: {
+  name: string;
+  email: string;
+  password: string;
+  confirm_password: string;
+}) {
+  return fetchJson<{ token: string; user: AuthUserDto; business: Record<string, unknown> }>(
+    '/auth/signup',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function apiLogin(email: string, password: string) {
+  return fetchJson<{ token: string; user: AuthUserDto; business: Record<string, unknown> | null }>(
+    '/auth/login',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    }
+  );
+}
+
+export async function apiLogout() {
+  try {
+    await fetchJson<{ logged_out: boolean }>('/auth/logout', { method: 'POST' });
+  } catch {
+    // always clear local session regardless
+  }
+}
+
+export async function apiMe() {
+  return fetchJson<{ user: AuthUserDto; business: Record<string, unknown> | null }>('/auth/me');
+}
+
+export async function apiAdminOverview() {
+  return fetchJson<AdminOverviewDto>('/admin/overview');
+}
+
+export async function apiAdminBusinessDetail(businessId: string) {
+  return fetchJson<AdminBusinessDetailDto>(`/admin/businesses/${encodeURIComponent(businessId)}`);
+}
+
+export async function apiChangePassword(payload: {
+  current_password: string;
+  new_password: string;
+  confirm_new_password: string;
+}) {
+  return fetchJson<{ password_changed: boolean; message: string }>('/auth/change-password', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function apiListOrders(businessId?: string) {
+  const qs = businessId ? `?business_id=${encodeURIComponent(businessId)}` : '';
+  return fetchJson<{ orders: Record<string, unknown>[] }>(`/orders${qs}`);
+}
+
+export async function apiCreateOrder(payload: Record<string, unknown>) {
+  return fetchJson<{ order: Record<string, unknown> }>('/orders', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function apiDeleteOrder(orderId: string) {
+  return fetchJson<{ deleted: boolean; id: string }>(`/orders/${encodeURIComponent(orderId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function apiAddSupplier(payload: Record<string, unknown>) {
+  return fetchJson<{ supplier: Record<string, unknown>; validation_warnings: ValidationIssueDto[] }>(
+    '/suppliers',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function apiUpdateSupplier(supplierId: string, payload: Record<string, unknown>) {
+  return fetchJson<{ supplier: Record<string, unknown>; validation_warnings: ValidationIssueDto[] }>(
+    `/suppliers/${encodeURIComponent(supplierId)}`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function apiDeleteSupplier(supplierId: string) {
+  return fetchJson<{ deleted: boolean; id: string }>(`/suppliers/${encodeURIComponent(supplierId)}`, {
+    method: 'DELETE',
+  });
 }
 
 export async function checkBackendHealth(): Promise<BackendHealth | null> {
@@ -124,11 +362,11 @@ export async function apiSaveBusiness(payload: Record<string, unknown>, isRegist
   );
 }
 
-export async function apiUploadDocument(file: File, category: string, businessId = 'biz-default') {
+export async function apiUploadDocument(file: File, category: string, businessId = '') {
   const form = new FormData();
   form.append('file', file);
   form.append('category', category);
-  form.append('business_id', businessId);
+  if (businessId) form.append('business_id', businessId);
   return fetchJson<{
     document: Record<string, unknown>;
     extracted_record: Record<string, unknown>;

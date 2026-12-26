@@ -9,15 +9,33 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
 import pandas as pd
 from fastapi.testclient import TestClient
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PROJECT_ROOT / "backend"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from app.main import app  # noqa: E402
+import app.main as main_mod  # noqa: E402
+import app.storage as st  # noqa: E402
+from auth_helpers import bootstrap_admin_headers  # noqa: E402
 
-client = TestClient(app)
+client = TestClient(main_mod.app)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _isolate_storage(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("p3_suite")
+    orig_storage = main_mod.storage
+    main_mod.storage = st.StorageManager(json_path=tmp / "p3_db.json", mongo_uri="", env="development")
+    client.headers.clear()
+    client.headers.update(bootstrap_admin_headers(client, main_mod.storage))
+    try:
+        yield
+    finally:
+        client.headers.clear()
+        main_mod.storage = orig_storage
 
 
 def test_1_all_datasets_discovered_and_inspected():

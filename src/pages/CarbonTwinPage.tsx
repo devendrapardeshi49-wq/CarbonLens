@@ -20,6 +20,7 @@ import {
 } from '../services/api';
 import { Badge, PageHeader } from '../components/ui/Badges';
 import { formatInr, formatNumber } from '../utils/calculations';
+import { FACTOR_IDS, getFactorValue } from '../data/emissionFactors';
 
 const SGEW_PRESET: CarbonTwinSimInput = {
   business_id: 'SGEW-DEMO-001',
@@ -44,13 +45,15 @@ const SGEW_PRESET: CarbonTwinSimInput = {
 };
 
 export const CarbonTwinPage: React.FC = () => {
-  const { business, backendHealth, notify } = useCarbonLens();
+  const { business, user, isDemoAccount, backendHealth, notify } = useCarbonLens();
+  const activeBizId = business.businessId || user?.business_id || '';
+  const canCallApi = Boolean(backendHealth && user && !isDemoAccount && activeBizId);
 
   const [usingPreset, setUsingPreset] = useState(false);
 
   const [input, setInput] = useState<CarbonTwinSimInput>(() => ({
     ...SGEW_PRESET,
-    business_id: business.businessId || 'BIZ-SG-FORGE-001',
+    business_id: activeBizId,
     scenario_name: 'Plant Efficiency + Solar',
     baseline_annual_kwh: Math.max(12000, business.monthlyElectricityKwh * 12),
     electricity_tariff_inr: business.electricityTariffInr || 9.2,
@@ -63,7 +66,7 @@ export const CarbonTwinPage: React.FC = () => {
     if (usingPreset) return;
     setInput((prev) => ({
       ...prev,
-      business_id: business.businessId || 'BIZ-SG-FORGE-001',
+      business_id: activeBizId,
       baseline_annual_kwh: Math.max(0, business.monthlyElectricityKwh * 12),
       electricity_tariff_inr: business.electricityTariffInr || 9.2,
       fuel_existing_annual: Math.max(0, business.monthlyDieselLitres * 12),
@@ -74,7 +77,7 @@ export const CarbonTwinPage: React.FC = () => {
     }));
   }, [
     usingPreset,
-    business.businessId,
+    activeBizId,
     business.monthlyElectricityKwh,
     business.electricityTariffInr,
     business.monthlyDieselLitres,
@@ -87,8 +90,90 @@ export const CarbonTwinPage: React.FC = () => {
   >([]);
   const [saving, setSaving] = useState(false);
 
+  const runDemoSim = (payload: CarbonTwinSimInput): CarbonTwinSimResult => {
+    const elecEf = getFactorValue(FACTOR_IDS.ELECTRICITY_CEA_V22);
+    const fuelEf =
+      payload.fuel_type === 'lpg'
+        ? getFactorValue(FACTOR_IDS.LPG)
+        : payload.fuel_type === 'png'
+        ? getFactorValue(FACTOR_IDS.PNG)
+        : payload.fuel_type === 'petrol'
+        ? getFactorValue(FACTOR_IDS.PETROL)
+        : getFactorValue(FACTOR_IDS.DIESEL);
+    const fuelRate = payload.fuel_type === 'lpg' ? 93 : payload.fuel_type === 'png' ? 53 : payload.fuel_type === 'petrol' ? 105 : 94;
+    const baseElecKg = payload.baseline_annual_kwh * elecEf;
+    const baseFuelKg = payload.fuel_existing_annual * fuelEf;
+    const baselineKg = baseElecKg + baseFuelKg;
+
+    // Strict waterfall anti-double-counting: LED -> Machinery -> Solar on remaining kWh
+    let remainingKwh = Math.max(0, payload.baseline_annual_kwh);
+    const ledRawCut = Math.max(0, ((payload.led_existing_watts - payload.led_proposed_watts) / 1000) * payload.led_count * payload.led_daily_hours * payload.led_operating_days);
+    const ledCut = Math.min(remainingKwh, ledRawCut);
+    remainingKwh -= ledCut;
+
+    const machRawCut = Math.max(0, payload.mach_existing_kwh - payload.mach_proposed_kwh);
+    const machCut = Math.min(remainingKwh, machRawCut);
+    remainingKwh -= machCut;
+
+    const solarRawGen = Math.max(0, payload.solar_capacity_kw * 1460 * (payload.solar_self_consumption_pct / 100));
+    const solarCut = Math.min(remainingKwh, solarRawGen);
+    const solarCapex = Math.round(payload.solar_capacity_kw * 45000);
+    const overlapPrevented = Math.max(0, Math.round(ledRawCut + machRawCut + solarRawGen - (ledCut + machCut + solarCut)));
+
+    const fuelCutUnits = Math.max(0, payload.fuel_existing_annual - payload.fuel_proposed_annual);
+    const totalElecCutKg = (ledCut + machCut + solarCut) * elecEf;
+    const fuelCutKg = fuelCutUnits * fuelEf;
+    const totalCutKg = totalElecCutKg + fuelCutKg;
+    const proposedKg = Math.max(0, baselineKg - totalCutKg);
+
+    const grossElecSave = (ledCut + machCut + solarCut) * payload.electricity_tariff_inr;
+    const grossFuelSave = fuelCutUnits * fuelRate;
+    const grossSave = grossElecSave + grossFuelSave;
+    const totalCapex = (payload.led_investment_inr || 0) + (payload.mach_investment_inr || 0) + solarCapex + (payload.fuel_investment_inr || 0);
+    const maint = Math.round(totalCapex * 0.02);
+    const netSave = grossSave - maint;
+    const roiPct = totalCapex > 0 ? Math.round((netSave / totalCapex) * 1000) / 10 : null;
+    const paybackYrs = netSave > 0 && totalCapex > 0 ? Math.round((totalCapex / netSave) * 100) / 100 : null;
+
+    return {
+      scenario_name: payload.scenario_name,
+      baseline_annual_co2e_kg: Math.round(baselineKg * 100) / 100,
+      proposed_annual_co2e_kg: Math.round(proposedKg * 100) / 100,
+      estimated_co2e_reduction_kg: Math.round(totalCutKg * 100) / 100,
+      percentage_reduction: baselineKg > 0 ? Math.round((totalCutKg / baselineKg) * 1000) / 10 : 0,
+      overlap_prevented_kwh: overlapPrevented,
+      overlap_note: 'Waterfall allocation applied (LED → Machinery → Solar on remaining grid kWh) to avoid double counting.',
+      breakdown: [
+        { id: 'led', label: 'LED Retrofit', kwh_cut: Math.round(ledCut), co2e_cut_kg: Math.round(ledCut * elecEf), annual_savings_inr: Math.round(ledCut * payload.electricity_tariff_inr), capex_inr: payload.led_investment_inr || 0 },
+        { id: 'mach', label: 'Efficient Machinery', kwh_cut: Math.round(machCut), co2e_cut_kg: Math.round(machCut * elecEf), annual_savings_inr: Math.round(machCut * payload.electricity_tariff_inr), capex_inr: payload.mach_investment_inr || 0 },
+        { id: 'solar', label: 'Rooftop Solar PV', kwh_cut: Math.round(solarCut), co2e_cut_kg: Math.round(solarCut * elecEf), annual_savings_inr: Math.round(solarCut * payload.electricity_tariff_inr), capex_inr: solarCapex },
+        { id: 'fuel', label: `Fuel Optimisation (${payload.fuel_type.toUpperCase()})`, units_cut: Math.round(fuelCutUnits), unit: payload.fuel_type === 'lpg' ? 'kg' : payload.fuel_type === 'png' ? 'SCM' : 'L', co2e_cut_kg: Math.round(fuelCutKg), annual_savings_inr: Math.round(grossFuelSave), capex_inr: payload.fuel_investment_inr || 0 },
+      ],
+      financials: {
+        initial_investment_inr: Math.round(totalCapex),
+        annual_net_savings_inr: Math.round(netSave),
+        annual_gross_savings_inr: Math.round(grossSave),
+        annual_maintenance_cost_inr: maint,
+        roi_percent: roiPct,
+        payback_years: paybackYrs,
+        payback_months: paybackYrs !== null ? Math.round(paybackYrs * 120) / 10 : null,
+        five_year_cumulative_savings_inr: Math.round(netSave * 5 - totalCapex),
+        warnings: ['DEMO MODE: Calculated live in browser using CEA v22.0 & IPCC/DEFRA 2025 factors.'],
+      },
+      emission_factors_used: {
+        electricity: `CEA v22.0 (${elecEf} kgCO₂e/kWh)`,
+        fuel: `IPCC/DEFRA 2025 (${fuelEf} kgCO₂e/unit)`,
+      },
+    };
+  };
+
   const runSim = async (payload: CarbonTwinSimInput) => {
-    if (!backendHealth) return;
+    if (isDemoAccount) {
+      setSimError(null);
+      setResult(runDemoSim(payload));
+      return;
+    }
+    if (!canCallApi) return;
     try {
       setSimError(null);
       const res = await apiSimulateCarbonTwin(payload);
@@ -99,7 +184,7 @@ export const CarbonTwinPage: React.FC = () => {
   };
 
   const loadSaved = async (bizId: string) => {
-    if (!backendHealth) return;
+    if (!canCallApi) return;
     try {
       const res = await apiListCarbonTwinScenarios(bizId);
       setSavedScenarios(res.scenarios);
@@ -109,22 +194,36 @@ export const CarbonTwinPage: React.FC = () => {
   };
 
   useEffect(() => {
-    if (backendHealth) {
+    if (isDemoAccount) {
+      setResult(runDemoSim(input));
+      return;
+    }
+    if (canCallApi) {
       const t = setTimeout(() => runSim(input), 220);
       return () => clearTimeout(t);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [input, backendHealth]);
+  }, [input, canCallApi, isDemoAccount]);
 
   useEffect(() => {
+    if (isDemoAccount) return;
     setSavedScenarios([]);
-    if (backendHealth) loadSaved(input.business_id);
+    if (canCallApi) loadSaved(input.business_id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [backendHealth, input.business_id]);
+  }, [canCallApi, isDemoAccount, input.business_id]);
 
   const handleSave = async () => {
-    if (!backendHealth) {
-      notify('warning', 'Backend offline', 'Start FastAPI on port 8000 to save scenarios.');
+    if (isDemoAccount) {
+      const simRes = runDemoSim(input);
+      setSavedScenarios((prev) => [
+        { id: `demo-scn-${Date.now()}`, saved_at: new Date().toISOString(), inputs: { ...input }, result: simRes },
+        ...prev,
+      ]);
+      notify('success', 'Demo scenario saved', `"${input.scenario_name}" stored in demo session.`);
+      return;
+    }
+    if (!canCallApi) {
+      notify('warning', 'Sign in required', 'Start FastAPI on port 8000 and sign in to save scenarios.');
       return;
     }
     setSaving(true);

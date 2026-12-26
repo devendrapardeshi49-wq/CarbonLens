@@ -12,8 +12,9 @@ import { downloadCsv, downloadJson, formatInr, formatNumber } from '../utils/cal
 import { Logo } from '../components/Logo';
 
 export const ReportsPage: React.FC = () => {
-  const { business, totals, emissions, trustScore, recommendations, backendHealth, notify } = useCarbonLens();
-  const businessId = business.businessId || 'BIZ-SG-FORGE-001';
+  const { business, user, isDemoAccount, totals, emissions, trustScore, recommendations, backendHealth, notify } = useCarbonLens();
+  const businessId = business.businessId || user?.business_id || '';
+  const canCallApi = Boolean(backendHealth && user && !isDemoAccount && businessId);
 
   const [liveRecs, setLiveRecs] = useState<DynamicRecommendationDto[] | null>(null);
   const [savedScenarios, setSavedScenarios] = useState<
@@ -23,7 +24,7 @@ export const ReportsPage: React.FC = () => {
   useEffect(() => {
     setLiveRecs(null);
     setSavedScenarios([]);
-    if (!backendHealth) return;
+    if (!canCallApi) return;
     let active = true;
     const bizData = {
       business_id: businessId,
@@ -51,7 +52,7 @@ export const ReportsPage: React.FC = () => {
       active = false;
     };
   }, [
-    backendHealth,
+    canCallApi,
     businessId,
     business.businessName,
     business.industryType,

@@ -15,15 +15,16 @@ import { Badge } from './ui/Badges';
 import { formatNumber } from '../utils/calculations';
 
 export const CarbonIntelligencePanel: React.FC = () => {
-  const { business, backendHealth } = useCarbonLens();
-  const businessId = business.businessId || 'BIZ-SG-FORGE-001';
+  const { business, user, isDemoAccount, backendHealth, emissions, documents, leakAlerts } = useCarbonLens();
+  const businessId = business.businessId || user?.business_id || '';
+  const canCallApi = Boolean(backendHealth && user && !isDemoAccount && businessId);
 
   const [data, setData] = useState<CarbonIntelligenceDto | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = async () => {
-    if (!backendHealth) return;
+    if (!canCallApi) return;
     setLoading(true);
     setError(null);
     try {
@@ -39,9 +40,71 @@ export const CarbonIntelligencePanel: React.FC = () => {
   useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [backendHealth, businessId]);
+  }, [canCallApi, businessId]);
 
-  if (!backendHealth) return null;
+  if (isDemoAccount) {
+    const dupCount = documents.filter((d) => d.status === 'duplicate_flagged').length;
+    const gapCount = documents.filter((d) => d.status === 'needs_review').length;
+    const unSupCount = business.suppliers.filter((s) => !s.hasCarbonData).length;
+    const totalKg = emissions.reduce((s, e) => s + e.co2eKg, 0);
+    const hotspots = [...emissions]
+      .sort((a, b) => b.co2eKg - a.co2eKg)
+      .slice(0, 4)
+      .map((e) => ({
+        name: e.sourceName.split('(')[0].trim(),
+        kg: Math.round(e.co2eKg * 10) / 10,
+        pct: totalKg > 0 ? Math.round((e.co2eKg / totalKg) * 1000) / 10 : 0,
+      }));
+    return (
+      <div className="mt-6 cl-card p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8E4] pb-3">
+          <div>
+            <h2 className="text-base font-bold text-[#0B2F24] flex items-center gap-2">
+              <BarChart3 className="h-4 w-4 text-[#00A676]" />
+              Carbon Intelligence, Purchase Gaps &amp; Double-Counting Engine
+            </h2>
+            <p className="text-xs text-[#475569]">
+              Live in-browser calculation for <strong>{business.businessName}</strong> ({business.businessId}).
+            </p>
+          </div>
+          <Badge variant="amber">DEMO DATA</Badge>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 text-xs">
+          <div className="rounded-lg border border-[#E2E8E4] bg-[#F8FAF7] p-3">
+            <div className="text-[#64748B]">Carbon Hotspots</div>
+            <div className="mt-1 font-display text-xl font-bold text-[#0B2F24]">{emissions.length}</div>
+            <div className="text-[10px] text-[#64748B]">active emission streams</div>
+          </div>
+          <div className="rounded-lg border border-[#E2E8E4] bg-[#F8FAF7] p-3">
+            <div className="text-[#64748B]">Purchase Data Gaps</div>
+            <div className="mt-1 font-display text-xl font-bold text-[#0B2F24]">{gapCount}</div>
+            <div className="text-[10px] text-[#B91C1B]">{unSupCount} of {business.suppliers.length} suppliers missing PCF</div>
+          </div>
+          <div className="rounded-lg border border-[#E2E8E4] bg-[#F8FAF7] p-3">
+            <div className="text-[#64748B]">Duplicates Blocked</div>
+            <div className="mt-1 font-display text-xl font-bold text-[#0B2F24]">{dupCount}</div>
+            <div className="text-[10px] text-[#00A676]">prevented from double counting</div>
+          </div>
+          <div className="rounded-lg border border-[#E2E8E4] bg-[#F8FAF7] p-3">
+            <div className="text-[#64748B]">Anomaly Spikes</div>
+            <div className="mt-1 font-display text-xl font-bold text-[#0B2F24]">{leakAlerts.length}</div>
+            <div className="text-[10px] text-[#B45309]">flagged from 12-mo history</div>
+          </div>
+        </div>
+        <div className="grid gap-2 sm:grid-cols-2 text-xs">
+          {hotspots.map((h) => (
+            <div key={h.name} className="flex items-center justify-between rounded-lg border border-[#E2E8E4] px-3 py-2">
+              <span className="font-medium text-[#0B2F24] truncate">{h.name}</span>
+              <span className="font-mono font-bold text-[#00A676] shrink-0 ml-2">
+                {formatNumber(h.kg, 1)} kg ({h.pct}%)
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  if (!canCallApi) return null;
 
   return (
     <div className="mt-6 cl-card p-5 space-y-5">

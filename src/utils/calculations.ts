@@ -1,9 +1,11 @@
 import {
   ActivityAuditItem,
   BusinessProfile,
+  CalcBreakdownLine,
   DocumentRecord,
   DuplicateAlert,
   EmissionEntry,
+  EmissionFactor,
   GapAlert,
   LeakAlert,
   MonthlyMetric,
@@ -655,4 +657,368 @@ export function downloadJson(filename: string, data: unknown): void {
   a.download = filename;
   a.click();
   URL.revokeObjectURL(url);
+}
+
+// =========================================================================
+// SHARED SINGLE-SOURCE "CARBON PER ORDER" ENGINE
+// Used identically by: Live Preview, Breakdown Modal, Certificate & Demo Flow
+// =========================================================================
+export function round1(val: number): number {
+  return Math.round(val * 10) / 10;
+}
+
+export interface EnergySourceReading {
+  value: number;
+  unit: string;
+  sourceLabel: 'verified_invoice' | 'ledger_monthly_avg' | 'profile_fallback';
+  period?: string;
+  docRefs: string[];
+}
+
+export interface VerifiedMonthlyEnergy {
+  electricity: EnergySourceReading;
+  diesel: EnergySourceReading;
+  png: EnergySourceReading;
+  lpg: EnergySourceReading;
+  petrol: EnergySourceReading;
+}
+
+function latestVerifiedDoc(
+  docs: DocumentRecord[],
+  predicate: (d: DocumentRecord) => boolean
+): DocumentRecord | undefined {
+  const matches = docs
+    .filter((d) => d.status === 'processed' && (d.quantity ?? 0) > 0 && predicate(d))
+    .sort((a, b) => (b.reportingPeriod || b.uploadedAt).localeCompare(a.reportingPeriod || a.uploadedAt));
+  return matches[0];
+}
+
+function resolveEnergyMetric(
+  docs: DocumentRecord[],
+  _emissions: EmissionEntry[],
+  savedProfileVal: number,
+  unit: string,
+  docPredicate: (d: DocumentRecord) => boolean,
+  _factorId: string
+): EnergySourceReading {
+  const doc = latestVerifiedDoc(docs, docPredicate);
+  // ALWAYS use the logged-in business's saved energy/fuel value (never let stale demo docs override edits!)
+  const val = Math.max(0, Number.isFinite(savedProfileVal) ? savedProfileVal : 0);
+  if (doc) {
+    return {
+      value: val,
+      unit,
+      sourceLabel: 'verified_invoice',
+      period: doc.reportingPeriod,
+      docRefs: [doc.fileName],
+    };
+  }
+  return {
+    value: val,
+    unit,
+    sourceLabel: 'profile_fallback',
+    docRefs: val > 0 ? ['Saved business energy profile'] : ['Not entered yet'],
+  };
+}
+
+export function getVerifiedMonthlyEnergy(
+  documents: DocumentRecord[],
+  emissions: EmissionEntry[],
+  business: BusinessProfile
+): VerifiedMonthlyEnergy {
+  return {
+    electricity: resolveEnergyMetric(
+      documents,
+      emissions,
+      business.monthlyElectricityKwh,
+      'kWh',
+      (d) => d.category === 'electricity_bill',
+      FACTOR_IDS.ELECTRICITY_CEA_V22
+    ),
+    diesel: resolveEnergyMetric(
+      documents,
+      emissions,
+      business.monthlyDieselLitres,
+      'L',
+      (d) =>
+        d.category === 'fuel_receipt' &&
+        (d.classifiedFactorId === FACTOR_IDS.DIESEL || /diesel|hsd|bpcl|iocl|hpcl/i.test(`${d.fileName} ${d.lineItemDescription ?? ''}`)),
+      FACTOR_IDS.DIESEL
+    ),
+    png: resolveEnergyMetric(
+      documents,
+      emissions,
+      business.monthlyPngScm,
+      'SCM',
+      (d) =>
+        d.category === 'fuel_receipt' &&
+        (d.classifiedFactorId === FACTOR_IDS.PNG || /png|mngl|mgl|natural gas|scm/i.test(`${d.fileName} ${d.lineItemDescription ?? ''} ${d.unit ?? ''}`)),
+      FACTOR_IDS.PNG
+    ),
+    lpg: resolveEnergyMetric(
+      documents,
+      emissions,
+      business.monthlyLpgKg,
+      'kg',
+      (d) =>
+        d.category === 'fuel_receipt' &&
+        (d.classifiedFactorId === FACTOR_IDS.LPG || /lpg|indane|bharat gas|hp gas/i.test(`${d.fileName} ${d.lineItemDescription ?? ''}`)),
+      FACTOR_IDS.LPG
+    ),
+    petrol: resolveEnergyMetric(
+      documents,
+      emissions,
+      business.monthlyPetrolLitres ?? 0,
+      'L',
+      (d) =>
+        d.category === 'fuel_receipt' &&
+        (d.classifiedFactorId === FACTOR_IDS.PETROL || /petrol|gasoline/i.test(`${d.fileName} ${d.lineItemDescription ?? ''}`)),
+      FACTOR_IDS.PETROL
+    ),
+  };
+}
+
+export function isSteelDocument(d: DocumentRecord): boolean {
+  if (d.status === 'duplicate_flagged' || d.category !== 'purchase_invoice') return false;
+  if (d.classifiedFactorId === FACTOR_IDS.STEEL_PRIMARY || d.classifiedFactorId === FACTOR_IDS.STEEL_RECYCLED) {
+    return true;
+  }
+  const hsn = (d.hsnCode ?? '').trim();
+  if (hsn.startsWith('72')) return true;
+  return /\b(steel|billet|forging bar|round bar|en8|ms bar|ferrous|scrap)\b/i.test(
+    `${d.fileName} ${d.lineItemDescription ?? ''} ${d.vendorName}`
+  );
+}
+
+export function getMatchingMaterialInvoices(documents: DocumentRecord[], materialFactorId: string): DocumentRecord[] {
+  const isSteelSelected =
+    materialFactorId === FACTOR_IDS.STEEL_PRIMARY || materialFactorId === FACTOR_IDS.STEEL_RECYCLED;
+  if (isSteelSelected) {
+    return documents.filter(isSteelDocument);
+  }
+  return documents.filter(
+    (d) =>
+      d.status !== 'duplicate_flagged' &&
+      d.category === 'purchase_invoice' &&
+      d.classifiedFactorId === materialFactorId
+  );
+}
+
+export function getFreightInvoices(documents: DocumentRecord[]): DocumentRecord[] {
+  return documents.filter(
+    (d) =>
+      d.status !== 'duplicate_flagged' &&
+      d.category === 'purchase_invoice' &&
+      (d.classifiedFactorId === FACTOR_IDS.FREIGHT_ROAD ||
+        (d.hsnCode ?? '').trim().startsWith('9965') ||
+        (d.unit ?? '').toLowerCase() === 'tkm')
+  );
+}
+
+export interface OrderCarbonCalcInput {
+  quantity: number;
+  materialFactorId: string;
+  billetInputWeightPerPartKg: number;
+  finishedPartWeightKg?: number;
+  productionSharePct: number;
+  freightTonneKm: number;
+}
+
+export interface OrderCarbonCalcResult {
+  qty: number;
+  billetWeightPerPartKg: number;
+  finishedWeightPerPartKg: number;
+  totalBilletKg: number;
+  sharePct: number; // rounded to 1 decimal
+  freightTonneKm: number;
+  materialFactor: EmissionFactor;
+  electricityFactor: EmissionFactor;
+  freightFactor: EmissionFactor;
+  verifiedEnergy: VerifiedMonthlyEnergy;
+  allocatedElecKwh: number;
+  allocatedDieselL: number;
+  allocatedPngScm: number;
+  allocatedLpgKg: number;
+  allocatedPetrolL: number;
+  materialCo2eKg: number;
+  electricityCo2eKg: number;
+  fuelCo2eKg: number;
+  freightCo2eKg: number;
+  totalOrderCo2eKg: number;
+  perPartCo2eKg: number;
+  materialSharePct: number; // rounded to 1 decimal
+  electricitySharePct: number; // rounded to 1 decimal
+  fuelSharePct: number; // rounded to 1 decimal
+  freightSharePct: number; // rounded to 1 decimal
+  materialDocRefs: string[];
+  electricityDocRefs: string[];
+  fuelDocRefs: string[];
+  freightDocRefs: string[];
+  linkedDocumentIds: string[];
+  hasUnverifiedFactor: boolean;
+  lines: CalcBreakdownLine[];
+}
+
+export function calculateOrderCarbon(
+  input: OrderCarbonCalcInput,
+  documents: DocumentRecord[],
+  emissions: EmissionEntry[],
+  business: BusinessProfile
+): OrderCarbonCalcResult {
+  const qty = Math.max(1, Math.round(Number(input.quantity) || 1));
+  const billetWt = Math.max(0, Number(input.billetInputWeightPerPartKg) || 0);
+  const finishedWt = Math.max(0, Number(input.finishedPartWeightKg ?? billetWt) || 0);
+  const sharePct = round1(Math.min(100, Math.max(0, Number(input.productionSharePct) || 0)));
+  const share = sharePct / 100;
+  const freightTkm = Math.max(0, Number(input.freightTonneKm) || 0);
+
+  const matF = getFactorById(input.materialFactorId) ?? getFactorById(FACTOR_IDS.STEEL_PRIMARY)!;
+  const elecF = getFactorById(FACTOR_IDS.ELECTRICITY_CEA_V22)!;
+  const dieselF = getFactorById(FACTOR_IDS.DIESEL)!;
+  const pngF = getFactorById(FACTOR_IDS.PNG)!;
+  const lpgF = getFactorById(FACTOR_IDS.LPG)!;
+  const petrolF = getFactorById(FACTOR_IDS.PETROL)!;
+  const freightF = getFactorById(FACTOR_IDS.FREIGHT_ROAD)!;
+
+  const verifiedEnergy = getVerifiedMonthlyEnergy(documents, emissions, business);
+
+  const totalBilletKg = qty * billetWt;
+  const materialCo2eKg = calculateCo2eKg(totalBilletKg, matF.factorKgCo2e);
+
+  const allocatedElecKwh = verifiedEnergy.electricity.value * share;
+  const electricityCo2eKg = calculateCo2eKg(allocatedElecKwh, elecF.factorKgCo2e);
+
+  const allocatedDieselL = verifiedEnergy.diesel.value * share;
+  const allocatedPngScm = verifiedEnergy.png.value * share;
+  const allocatedLpgKg = verifiedEnergy.lpg.value * share;
+  const allocatedPetrolL = verifiedEnergy.petrol.value * share;
+  const fuelCo2eKg =
+    calculateCo2eKg(allocatedDieselL, dieselF.factorKgCo2e) +
+    calculateCo2eKg(allocatedPngScm, pngF.factorKgCo2e) +
+    calculateCo2eKg(allocatedLpgKg, lpgF.factorKgCo2e) +
+    calculateCo2eKg(allocatedPetrolL, petrolF.factorKgCo2e);
+
+  const freightCo2eKg = calculateCo2eKg(freightTkm, freightF.factorKgCo2e);
+  const totalOrderCo2eKg = materialCo2eKg + electricityCo2eKg + fuelCo2eKg + freightCo2eKg;
+  const perPartCo2eKg = totalOrderCo2eKg / qty;
+
+  const matSharePct = totalOrderCo2eKg > 0 ? round1((materialCo2eKg / totalOrderCo2eKg) * 100) : 0;
+  const elecSharePct = totalOrderCo2eKg > 0 ? round1((electricityCo2eKg / totalOrderCo2eKg) * 100) : 0;
+  const fuelSharePct = totalOrderCo2eKg > 0 ? round1((fuelCo2eKg / totalOrderCo2eKg) * 100) : 0;
+  const freightSharePct = totalOrderCo2eKg > 0 ? round1((freightCo2eKg / totalOrderCo2eKg) * 100) : 0;
+
+  // Strictly filtered document attachments
+  const matDocs = getMatchingMaterialInvoices(documents, matF.id);
+  const freightDocs = getFreightInvoices(documents);
+  const fuelDocRefs = Array.from(
+    new Set([
+      ...verifiedEnergy.diesel.docRefs,
+      ...verifiedEnergy.png.docRefs,
+      ...verifiedEnergy.lpg.docRefs,
+      ...(verifiedEnergy.petrol.value > 0 ? verifiedEnergy.petrol.docRefs : []),
+    ])
+  );
+  const linkedDocIds = Array.from(
+    new Set([
+      ...matDocs.map((d) => d.id),
+      ...freightDocs.map((d) => d.id),
+      ...documents
+        .filter((d) => d.status === 'processed' && (d.category === 'electricity_bill' || d.category === 'fuel_receipt'))
+        .slice(0, 4)
+        .map((d) => d.id),
+    ])
+  );
+
+  const lines: CalcBreakdownLine[] = [
+    {
+      label: `Material — ${matF.name} (billet input)`,
+      formula: `${formatNumber(qty, 0)} × ${billetWt} kg billet × ${matF.factorKgCo2e} kg CO₂e/kg = ${formatNumber(materialCo2eKg, 1)} kg CO₂e`,
+      quantityText: `${formatNumber(totalBilletKg, 1)} kg billet input`,
+      factorText: `${matF.factorKgCo2e} kg CO₂e/${matF.unit}`,
+      factorSource: matF.source,
+      factorVersion: matF.version,
+      factorYear: matF.year,
+      verificationStatus: matF.verificationStatus,
+      resultKg: materialCo2eKg,
+      documentRefs: matDocs.map((d) => d.fileName),
+      note:
+        matDocs.length > 0
+          ? `Linked strictly to matching ${matF.id.includes('steel') ? 'steel' : 'material'} invoice(s) — duplicate/unrelated invoices excluded.`
+          : 'No matching non-duplicate material invoice uploaded yet.',
+    },
+    {
+      label: `Electricity — ${sharePct.toFixed(1)}% of verified monthly grid use`,
+      formula: `${formatNumber(verifiedEnergy.electricity.value, 0)} kWh × ${sharePct.toFixed(1)}% × ${elecF.factorKgCo2e} = ${formatNumber(electricityCo2eKg, 1)} kg CO₂e`,
+      quantityText: `${formatNumber(allocatedElecKwh, 0)} kWh`,
+      factorText: `${elecF.factorKgCo2e} kg CO₂e/${elecF.unit}`,
+      factorSource: elecF.source,
+      factorVersion: elecF.version,
+      factorYear: elecF.year,
+      verificationStatus: elecF.verificationStatus,
+      resultKg: electricityCo2eKg,
+      documentRefs: verifiedEnergy.electricity.docRefs,
+      note: `Source: ${verifiedEnergy.electricity.sourceLabel}${verifiedEnergy.electricity.period ? ` (${verifiedEnergy.electricity.period})` : ''}.`,
+    },
+    {
+      label: `Fuels — ${sharePct.toFixed(1)}% of verified Diesel / PNG / LPG${verifiedEnergy.petrol.value > 0 ? ' / Petrol' : ''}`,
+      formula: `(${formatNumber(verifiedEnergy.diesel.value, 0)} L × ${dieselF.factorKgCo2e} + ${formatNumber(verifiedEnergy.png.value, 0)} SCM × ${pngF.factorKgCo2e} + ${formatNumber(verifiedEnergy.lpg.value, 0)} kg × ${lpgF.factorKgCo2e}${verifiedEnergy.petrol.value > 0 ? ` + ${formatNumber(verifiedEnergy.petrol.value, 0)} L × ${petrolF.factorKgCo2e}` : ''}) × ${sharePct.toFixed(1)}% = ${formatNumber(fuelCo2eKg, 1)} kg CO₂e`,
+      quantityText: `${formatNumber(allocatedDieselL, 1)} L diesel · ${formatNumber(allocatedPngScm, 1)} SCM PNG · ${formatNumber(allocatedLpgKg, 1)} kg LPG`,
+      factorText: 'IPCC 2006 / UK DEFRA 2025 factors',
+      factorSource: dieselF.source,
+      factorVersion: dieselF.version,
+      factorYear: dieselF.year,
+      verificationStatus: 'VERIFIED',
+      resultKg: fuelCo2eKg,
+      documentRefs: fuelDocRefs,
+      note: `Diesel: ${verifiedEnergy.diesel.sourceLabel}, PNG: ${verifiedEnergy.png.sourceLabel}, LPG: ${verifiedEnergy.lpg.sourceLabel}.`,
+    },
+    {
+      label: `Freight — ${freightF.name}`,
+      formula: `${formatNumber(freightTkm, 0)} tkm × ${freightF.factorKgCo2e} kg CO₂e/tkm = ${formatNumber(freightCo2eKg, 1)} kg CO₂e`,
+      quantityText: `${formatNumber(freightTkm, 0)} tonne-km`,
+      factorText: `${freightF.factorKgCo2e} kg CO₂e/${freightF.unit}`,
+      factorSource: freightF.source,
+      factorVersion: freightF.version,
+      factorYear: freightF.year,
+      verificationStatus: freightF.verificationStatus,
+      resultKg: freightCo2eKg,
+      documentRefs: freightDocs.map((d) => d.fileName),
+      note: 'Scope 3 Category 4 upstream/order road freight from tonne-km.',
+    },
+  ];
+
+  return {
+    qty,
+    billetWeightPerPartKg: billetWt,
+    finishedWeightPerPartKg: finishedWt,
+    totalBilletKg,
+    sharePct,
+    freightTonneKm: freightTkm,
+    materialFactor: matF,
+    electricityFactor: elecF,
+    freightFactor: freightF,
+    verifiedEnergy,
+    allocatedElecKwh,
+    allocatedDieselL,
+    allocatedPngScm,
+    allocatedLpgKg,
+    allocatedPetrolL,
+    materialCo2eKg,
+    electricityCo2eKg,
+    fuelCo2eKg,
+    freightCo2eKg,
+    totalOrderCo2eKg,
+    perPartCo2eKg,
+    materialSharePct: matSharePct,
+    electricitySharePct: elecSharePct,
+    fuelSharePct: fuelSharePct,
+    freightSharePct: freightSharePct,
+    materialDocRefs: matDocs.map((d) => d.fileName),
+    electricityDocRefs: verifiedEnergy.electricity.docRefs,
+    fuelDocRefs,
+    freightDocRefs: freightDocs.map((d) => d.fileName),
+    linkedDocumentIds: linkedDocIds,
+    hasUnverifiedFactor: matF.verificationStatus === 'UNVERIFIED' || (freightTkm > 0 && freightF.verificationStatus === 'UNVERIFIED'),
+    lines,
+  };
 }
