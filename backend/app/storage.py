@@ -199,6 +199,25 @@ class StorageManager:
             self._write_json(data)
         return item
 
+    def insert_unique(self, collection: str, item_id: str, item: dict, id_field: str = "id") -> dict:
+        """Atomic insert-only write that refuses to overwrite an existing record with the same ID."""
+        if self.mode == "mongodb" and self.mongo_db is not None:
+            from pymongo.errors import DuplicateKeyError
+
+            try:
+                self.mongo_db[collection].insert_one(dict(item))
+            except DuplicateKeyError as exc:
+                raise ValueError(f"Record with {id_field}='{item_id}' already exists.") from exc
+            return item
+        with self._lock:
+            data = self._read_json()
+            rows = data.setdefault(collection, [])
+            if any(existing.get(id_field) == item_id for existing in rows):
+                raise ValueError(f"Record with {id_field}='{item_id}' already exists.")
+            rows.insert(0, item)
+            self._write_json(data)
+        return item
+
     def upsert_item(self, collection: str, item_id: str, item: dict, id_field: str = "id") -> dict:
         if self.mode == "mongodb" and self.mongo_db is not None:
             self.mongo_db[collection].replace_one({id_field: item_id}, dict(item), upsert=True)

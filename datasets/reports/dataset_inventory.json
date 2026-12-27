@@ -681,6 +681,7 @@
       "size_bytes": 2731389,
       "size_mb": 2.6,
       "sha256": "9b1cee6f9cb9cd9df2b95814ca90a9a2ff15b7f5f1fba0fae3c643e82072eacc",
+      "sha256_lf_normalized": "22b56aec08df4d0d2a4e18203e86c680b414c7aa46b3bbde5030e9db625f51cb",
       "inspection_status": "OK",
       "identified_resource": "UCI Steel Industry Energy Consumption Dataset (15-min plant load telemetry)",
       "suitable_purpose": "ML training for energy anomaly detection & forecasting ONLY — NOT an Indian emission factor database.",

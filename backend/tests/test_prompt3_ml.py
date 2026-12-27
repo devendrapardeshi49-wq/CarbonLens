@@ -53,8 +53,16 @@ def test_2_original_datasets_unchanged():
     for f in inv["files"]:
         p = PROJECT_ROOT / "datasets" / f["file_name"]
         assert p.exists()
-        h = hashlib.sha256(p.read_bytes()).hexdigest()
-        assert h == f["sha256"], f"Original dataset altered: {f['file_name']}"
+        raw = p.read_bytes()
+        if "sha256_lf_normalized" in f:
+            # Cross-platform integrity check for text/CSV: normalizes CRLF/CR -> LF only.
+            # Any actual byte, BOM, header, row, or numeric edit still fails immediately.
+            normalized = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+            h = hashlib.sha256(normalized).hexdigest()
+            assert h == f["sha256_lf_normalized"], f"Original dataset content altered: {f['file_name']}"
+        else:
+            h = hashlib.sha256(raw).hexdigest()
+            assert h == f["sha256"], f"Original dataset altered: {f['file_name']}"
 
 
 def test_3_preprocessing_outputs_exist():

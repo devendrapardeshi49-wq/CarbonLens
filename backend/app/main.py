@@ -148,6 +148,8 @@ class ChangePasswordIn(BaseModel):
 
 
 class OrderCarbonIn(BaseModel):
+    # `id`, `certificate_no`, and all 6 `*_co2e_kg` fields remain optional for API compatibility
+    # but are ALWAYS ignored — server generates IDs and recalculates emissions authoritatively.
     id: Optional[str] = None
     business_id: Optional[str] = None
     certificate_no: Optional[str] = None
@@ -155,17 +157,17 @@ class OrderCarbonIn(BaseModel):
     part_name: str = Field(..., min_length=1)
     part_number: str = ""
     quantity: float = Field(..., gt=0)
-    material_factor_id: str = ""
+    material_factor_id: str = Field(..., min_length=1)
     billet_weight_per_part_kg: float = Field(default=0, ge=0)
     material_weight_per_part_kg: float = Field(default=0, ge=0)
     freight_tonne_km: float = Field(default=0, ge=0)
     production_share_pct: float = Field(default=0, ge=0, le=100)
-    material_co2e_kg: float = Field(default=0, ge=0)
-    electricity_co2e_kg: float = Field(default=0, ge=0)
-    fuel_co2e_kg: float = Field(default=0, ge=0)
-    freight_co2e_kg: float = Field(default=0, ge=0)
-    total_order_co2e_kg: float = Field(default=0, ge=0)
-    per_part_co2e_kg: float = Field(default=0, ge=0)
+    material_co2e_kg: Optional[float] = Field(default=None, ge=0)
+    electricity_co2e_kg: Optional[float] = Field(default=None, ge=0)
+    fuel_co2e_kg: Optional[float] = Field(default=None, ge=0)
+    freight_co2e_kg: Optional[float] = Field(default=None, ge=0)
+    total_order_co2e_kg: Optional[float] = Field(default=None, ge=0)
+    per_part_co2e_kg: Optional[float] = Field(default=None, ge=0)
     notes: str = ""
 
 
@@ -297,11 +299,11 @@ def admin_overview(request: Request):
     orders = storage.list_items("orders")
     trust_scores = storage.list_items("trust_scores")
 
-    elec_ef = float((get_factor("ef-cea-v22") or {}).get("value") or 0.675)
-    diesel_ef = float((get_factor("ef-diesel") or {}).get("value") or 2.68)
-    petrol_ef = float((get_factor("ef-petrol") or {}).get("value") or 2.31)
-    lpg_ef = float((get_factor("ef-lpg") or {}).get("value") or 2.983)
-    png_ef = float((get_factor("ef-png") or {}).get("value") or 2.0)
+    elec_ef = float((get_factor("ef-cea-v22") or {})["emission_factor_value"])
+    diesel_ef = float((get_factor("ef-diesel") or {})["emission_factor_value"])
+    petrol_ef = float((get_factor("ef-petrol") or {})["emission_factor_value"])
+    lpg_ef = float((get_factor("ef-lpg") or {})["emission_factor_value"])
+    png_ef = float((get_factor("ef-png") or {})["emission_factor_value"])
 
     total_users = len(users)
     total_logins = sum(int(u.get("login_count", 0)) for u in users)
@@ -691,19 +693,143 @@ def list_orders(request: Request, business_id: Optional[str] = None):
     return {"orders": items}
 
 
+def _recalculate_order_emissions(payload: OrderCarbonIn, biz: dict) -> dict:
+    """Authoritative server-side order CO2e calculation mirroring src/utils/calculations.ts."""
+    mat_f = get_factor(payload.material_factor_id.strip())
+    if not mat_f:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Invalid material_factor_id '{payload.material_factor_id}'. Must exist in emission factor registry.",
+        )
+    if mat_f.get("scope") != "Scope 3" or mat_f.get("unit") != "kg":
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Emission factor '{payload.material_factor_id}' (scope={mat_f.get('scope')}, "
+                f"unit={mat_f.get('unit')}) cannot be used as a Scope 3 material mass (kg) factor."
+            ),
+        )
+
+    def _req_factor(fid: str) -> dict:
+        f = get_factor(fid)
+        if not f:
+            raise HTTPException(status_code=500, detail=f"Required emission factor '{fid}' missing on server.")
+        return f
+
+    elec_f = _req_factor("ef-cea-v22")
+    diesel_f = _req_factor("ef-diesel")
+    png_f = _req_factor("ef-png")
+    lpg_f = _req_factor("ef-lpg")
+    petrol_f = _req_factor("ef-petrol")
+    freight_f = _req_factor("ef-freight-road")
+
+    qty = max(1, round(float(payload.quantity)))
+    billet_wt = (
+        float(payload.billet_weight_per_part_kg)
+        if payload.billet_weight_per_part_kg > 0
+        else float(payload.material_weight_per_part_kg)
+    )
+    finished_wt = float(payload.material_weight_per_part_kg) if payload.material_weight_per_part_kg > 0 else billet_wt
+    share_pct = round(min(100.0, max(0.0, float(payload.production_share_pct))), 1)
+    share = share_pct / 100.0
+    freight_tkm = float(payload.freight_tonne_km)
+
+    elec_kwh = float(biz.get("electricity_kwh") or 0)
+    diesel_l = float(biz.get("diesel_litres") or 0)
+    png_scm = float(biz.get("png_scm") or 0)
+    lpg_kg = float(biz.get("lpg_kg") or 0)
+    petrol_l = float(biz.get("petrol_litres") or 0)
+
+    material_co2e_kg = round(qty * billet_wt * float(mat_f["emission_factor_value"]), 4)
+    electricity_co2e_kg = round(elec_kwh * share * float(elec_f["emission_factor_value"]), 4)
+    fuel_co2e_kg = round(
+        (
+            diesel_l * float(diesel_f["emission_factor_value"])
+            + png_scm * float(png_f["emission_factor_value"])
+            + lpg_kg * float(lpg_f["emission_factor_value"])
+            + petrol_l * float(petrol_f["emission_factor_value"])
+        )
+        * share,
+        4,
+    )
+    freight_co2e_kg = round(freight_tkm * float(freight_f["emission_factor_value"]), 4)
+    total_order_co2e_kg = round(material_co2e_kg + electricity_co2e_kg + fuel_co2e_kg + freight_co2e_kg, 4)
+    per_part_co2e_kg = round(total_order_co2e_kg / qty, 4)
+
+    return {
+        "quantity": qty,
+        "billet_weight_per_part_kg": billet_wt,
+        "material_weight_per_part_kg": finished_wt,
+        "production_share_pct": share_pct,
+        "freight_tonne_km": freight_tkm,
+        "material_co2e_kg": material_co2e_kg,
+        "electricity_co2e_kg": electricity_co2e_kg,
+        "fuel_co2e_kg": fuel_co2e_kg,
+        "freight_co2e_kg": freight_co2e_kg,
+        "total_order_co2e_kg": total_order_co2e_kg,
+        "per_part_co2e_kg": per_part_co2e_kg,
+        "calculation_source": "server_recalculated",
+        "business_energy_snapshot": {
+            "electricity_kwh": elec_kwh,
+            "diesel_litres": diesel_l,
+            "png_scm": png_scm,
+            "lpg_kg": lpg_kg,
+            "petrol_litres": petrol_l,
+            "reporting_period": biz.get("reporting_period") or "",
+        },
+        "emission_factors_used": {
+            "material": {"id": mat_f["factor_id"], "value": mat_f["emission_factor_value"], "unit": mat_f["unit"], "version": mat_f.get("version"), "verification_status": mat_f.get("verification_status")},
+            "electricity": {"id": elec_f["factor_id"], "value": elec_f["emission_factor_value"], "unit": elec_f["unit"], "version": elec_f.get("version")},
+            "diesel": {"id": diesel_f["factor_id"], "value": diesel_f["emission_factor_value"], "unit": diesel_f["unit"], "version": diesel_f.get("version")},
+            "png": {"id": png_f["factor_id"], "value": png_f["emission_factor_value"], "unit": png_f["unit"], "version": png_f.get("version")},
+            "lpg": {"id": lpg_f["factor_id"], "value": lpg_f["emission_factor_value"], "unit": lpg_f["unit"], "version": lpg_f.get("version")},
+            "petrol": {"id": petrol_f["factor_id"], "value": petrol_f["emission_factor_value"], "unit": petrol_f["unit"], "version": petrol_f.get("version")},
+            "freight": {"id": freight_f["factor_id"], "value": freight_f["emission_factor_value"], "unit": freight_f["unit"], "version": freight_f.get("version")},
+        },
+    }
+
+
 @app.post("/api/orders")
 def create_order(payload: OrderCarbonIn, request: Request):
     user = _req_user(request)
     biz_id = enforce_business_access(user, payload.business_id)
-    oid = payload.id or f"ord-{uuid.uuid4().hex[:8]}"
-    rec = payload.model_dump()
-    rec["id"] = oid
-    rec["business_id"] = biz_id
-    rec["company_id"] = biz_id
-    rec["certificate_no"] = rec.get("certificate_no") or f"CL-ORD-{datetime.now(timezone.utc).year}-{uuid.uuid4().hex[:4].upper()}"
-    rec["created_at"] = datetime.now(timezone.utc).isoformat()
-    storage.upsert_item("orders", oid, rec)
-    return {"order": rec}
+    biz = storage.get_by_id("businesses", biz_id, id_field="business_id")
+    if not biz:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Business '{biz_id}' not found. Complete business registration before creating orders.",
+        )
+
+    calc = _recalculate_order_emissions(payload, biz)
+
+    year = datetime.now(timezone.utc).year
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    # Never trust client-supplied `id` or `certificate_no`; generate unique IDs server-side
+    # and persist with atomic insert-only semantics (cannot overwrite existing orders).
+    for _attempt in range(5):
+        oid = f"ord-{uuid.uuid4().hex[:16]}"
+        cert_no = f"CL-ORD-{year}-{uuid.uuid4().hex[:8].upper()}"
+        rec = {
+            "id": oid,
+            "business_id": biz_id,
+            "company_id": biz_id,
+            "owner_user_id": user.get("id"),
+            "certificate_no": cert_no,
+            "buyer_name": payload.buyer_name.strip(),
+            "part_name": payload.part_name.strip(),
+            "part_number": payload.part_number.strip(),
+            "material_factor_id": payload.material_factor_id.strip(),
+            "notes": payload.notes.strip(),
+            "created_at": now_iso,
+            **calc,
+        }
+        try:
+            storage.insert_unique("orders", oid, rec)
+            return {"order": rec}
+        except ValueError:
+            continue
+    raise HTTPException(status_code=500, detail="Unable to allocate a unique order ID. Please retry.")
 
 
 @app.delete("/api/orders/{order_id}")

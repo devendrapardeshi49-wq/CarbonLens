@@ -5,7 +5,7 @@
 
 CarbonLens enables Indian MSMEs to register their plant, upload and extract electricity bills, fuel receipts, and purchase invoices, calculate Scope 1, 2 & applicable Scope 3 emissions from sourced factors, evaluate data quality via the **Carbon Trust Score (CTS)**, simulate decarbonization in **CarbonTwin**, prioritize rupee **ROI & payback**, detect purchase gaps & double-counting, and share revocable read-only **Supplier Carbon Passports**.
 
-> **Assurance Notice:** CTS evaluates **data completeness and reliability**, not regulatory compliance, government certification, or an independent audit. Scope 3 covers Category 1 (partial) and Category 4 (road freight tkm) only. Demo datasets and benchmarks are clearly labeled illustrative/synthetic. Backend JWT/RBAC authentication is not yet implemented (frontend login is demo-only).
+> **Assurance Notice:** CTS evaluates **data completeness and reliability**, not regulatory compliance, government certification, or an independent audit. Scope 3 covers Category 1 (partial) and Category 4 (road freight tkm) only. Demo datasets and benchmarks are clearly labeled illustrative/synthetic. Backend authentication is implemented with `bcrypt` password hashing, signed `HS256` JWTs, server-side session revocation on logout, business-level tenant isolation, and admin RBAC (`/api/admin/*`).
 
 ## Key Features
 - **Carbon per Order:** Buyer-ready per-order and per-part CO₂e estimates with printable PDF certificate (marked not third-party verified).
@@ -29,7 +29,7 @@ carbonlens/
 
 ## Tech Stack
 - **Frontend:** React 18, Vite 6, TypeScript, Tailwind CSS, Recharts, Lucide React, React Router v6, `pdfjs-dist`, `tesseract.js`
-- **Backend:** Python 3.11–3.13, FastAPI, Uvicorn, Pydantic v2, PyMongo
+- **Backend:** Python 3.12–3.13, FastAPI, Uvicorn, Pydantic v2, PyMongo, `bcrypt`, HS256 JWT auth & RBAC
 - **Database:** MongoDB Atlas (production) with `local_json_dev` fallback strictly for local development/testing
 - **AI / ML:** `scikit-learn` (`IsolationForest`, `LinearRegression`), `pandas`, `numpy`, `joblib`, plus browser Naive Bayes line-item classifier
 
@@ -72,6 +72,13 @@ npx.cmd tsc --noEmit; npm.cmd run build
 | `UPLOAD_DIR` | `data/uploads` | Optional | Persistent upload volume directory |
 | `MAX_UPLOAD_MB` | `10` | Optional | Max document upload size (bounded read) |
 | `ALLOW_LOCAL_JSON_IN_PROD` | `false` | Optional | Keep `false` in production |
+| `JWT_SECRET_KEY` | *(dev file)* | Yes | Secret key used to sign/verify `HS256` JWT tokens (never commit) |
+| `SESSION_TTL_HOURS` | `24` | Optional | JWT/session expiration window in hours |
+| `ADMIN_EMAIL` | *(empty)* | Yes | Platform admin account email bootstrapped securely on startup |
+| `ADMIN_PASSWORD` | *(empty)* | Yes | Platform admin account password bootstrapped securely on startup (hashed with `bcrypt`) |
+| `GEMINI_API_KEY` | *(empty)* | Optional | Optional Gemini Vision API key for server-side PDF/image bill extraction |
+| `OPENAI_API_KEY` | *(empty)* | Optional | Optional OpenAI Vision API key fallback for server-side bill extraction |
+| `VISION_OCR_MODEL` | *(empty)* | Optional | Optional override for the Vision OCR model name |
 | `TESSERACT_CMD` | *(empty)* | Optional | Path to host `tesseract` binary if installed |
 
 ### Frontend (`.env.production` — copy from `.env.example`)
@@ -105,6 +112,6 @@ npx.cmd tsc --noEmit; npm.cmd run build
 - [MODEL_DOCUMENTATION.md](MODEL_DOCUMENTATION.md)
 - [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md)
 - [PRODUCTION_ENV_TEMPLATE.md](PRODUCTION_ENV_TEMPLATE.md)
-- [PRODUCTION_CHECKLIST.md](PRODUCTION_CHECKLIST.md)
+- [PRODUCTION_CHECKLIST.md](docs/archive/PRODUCTION_CHECKLIST.md)
 - [ROLLBACK_GUIDE.md](ROLLBACK_GUIDE.md)
-- [TEST_REPORT.md](TEST_REPORT.md)
+- [TEST_REPORT.md](docs/archive/TEST_REPORT.md)

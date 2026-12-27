@@ -25,6 +25,8 @@ backend/data/uploads/
 backend/tests/.tmp_*/
 ele bill.jpeg
 fuel bill.jpeg
+carbon pass.jpeg
+purchase inovice.jpeg
 
 # Logs & OS files
 *.log

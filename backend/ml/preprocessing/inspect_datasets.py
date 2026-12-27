@@ -28,6 +28,12 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def sha256_lf_normalized(path: Path) -> str:
+    """Cross-platform content SHA256 for text/CSV files (normalizes CRLF/CR to LF)."""
+    raw = path.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    return hashlib.sha256(raw).hexdigest()
+
+
 def inspect_cea_xlsx(path: Path) -> dict:
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     sheet_summaries = []
@@ -158,6 +164,8 @@ def main() -> None:
             "sha256": sha256_file(path),
             "inspection_status": "OK",
         }
+        if path.suffix.lower() in {".csv", ".txt"}:
+            entry["sha256_lf_normalized"] = sha256_lf_normalized(path)
         try:
             low = path.name.lower()
             if "baseline_carbon_dioxide" in low or "version_22" in low:

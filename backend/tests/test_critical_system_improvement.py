@@ -173,7 +173,7 @@ def test_1_to_8_full_critical_system_flow():
     )
     assert rb.status_code == 200
 
-    # TEST 5: Orders CRUD isolated per company
+    # TEST 5: Orders CRUD isolated per company (server-recalculated CO2e & server-generated IDs)
     oa = client.post(
         "/api/orders",
         headers=h_a,
@@ -181,13 +181,18 @@ def test_1_to_8_full_critical_system_flow():
             "buyer_name": "Buyer One",
             "part_name": "Bracket",
             "quantity": 250,
-            "total_order_co2e_kg": 810.0,
-            "per_part_co2e_kg": 3.24,
+            "material_factor_id": "ef-steel-virgin",
+            "billet_weight_per_part_kg": 1.0,
+            "production_share_pct": 100.0,
+            "freight_tonne_km": 0,
         },
     )
     assert oa.status_code == 200
     oid_a = oa.json()["order"]["id"]
     assert oa.json()["order"]["company_id"] == biz_a
+    assert oa.json()["order"]["calculation_source"] == "server_recalculated"
+    # 250*1.0*2.15 = 537.5 material + 1200*0.675 = 810.0 electricity = 1347.5 kg
+    assert oa.json()["order"]["total_order_co2e_kg"] == 1347.5
     assert len(client.get("/api/orders", headers=h_a).json()["orders"]) == 1
     assert len(client.get("/api/orders", headers=h_b).json()["orders"]) == 0
     assert client.delete(f"/api/orders/{oid_a}", headers=h_b).status_code == 403

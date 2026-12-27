@@ -32,12 +32,12 @@ MAX_UPLOAD_BYTES: int = MAX_UPLOAD_MB * 1024 * 1024
 ALLOWED_EXTENSIONS = {".pdf", ".jpg", ".jpeg", ".png", ".webp", ".csv", ".txt"}
 
 CORS_ORIGINS: list[str] = [
-    o.strip()
+    o.strip().rstrip("/")
     for o in os.getenv(
         "CORS_ORIGINS",
         "http://127.0.0.1:5173,http://localhost:5173",
     ).split(",")
-    if o.strip()
+    if o.strip().rstrip("/")
 ]
 
 TESSERACT_CMD: str = os.getenv("TESSERACT_CMD", "").strip()

@@ -13,12 +13,15 @@ Models:
 from __future__ import annotations
 
 import json
+import platform
 from datetime import datetime, timezone
 from pathlib import Path
 
 import joblib
 import numpy as np
 import pandas as pd
+import scipy
+import sklearn
 from sklearn.ensemble import GradientBoostingRegressor, IsolationForest, RandomForestRegressor
 from sklearn.linear_model import LinearRegression
 from sklearn.metrics import (
@@ -252,9 +255,18 @@ def main() -> None:
     anom_report = train_anomaly_models()
     fcst_report = train_forecasting_models()
 
+    runtime_versions = {
+        "python": platform.python_version(),
+        "scikit_learn": sklearn.__version__,
+        "numpy": np.__version__,
+        "scipy": scipy.__version__,
+        "joblib": joblib.__version__,
+    }
+
     registry = {
         "trained_at": trained_at,
         "carbonlens_ml_version": "1.0.0",
+        "runtime_versions": runtime_versions,
         "models": {
             "anomaly_detection": anom_report,
             "energy_forecasting": fcst_report,

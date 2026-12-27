@@ -224,7 +224,7 @@ interface CarbonLensContextValue {
   deleteTask: (id: string) => void;
 
   orders: OrderCarbonRecord[];
-  addOrder: (order: OrderCarbonRecord) => void;
+  addOrder: (order: OrderCarbonRecord) => Promise<OrderCarbonRecord>;
   deleteOrder: (id: string) => void;
 
   passportPermissions: PassportPermission[];
@@ -624,13 +624,10 @@ export const CarbonLensProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
   const deleteTask = (id: string) => setTasks((prev) => prev.filter((t) => t.id !== id));
 
-  const addOrder = (order: OrderCarbonRecord) => {
-    setOrders((prev) => [order, ...prev]);
+  const addOrder = async (order: OrderCarbonRecord): Promise<OrderCarbonRecord> => {
     if (user && !isDemoAccount) {
-      apiCreateOrder({
-        id: order.id,
+      const res = await apiCreateOrder({
         business_id: business.businessId || user.business_id,
-        certificate_no: order.certificateNo,
         buyer_name: order.buyerName,
         part_name: order.partName,
         part_number: order.partNumber,
@@ -640,17 +637,29 @@ export const CarbonLensProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         material_weight_per_part_kg: order.materialWeightPerPartKg,
         freight_tonne_km: order.freightTonneKm ?? 0,
         production_share_pct: order.productionSharePct,
-        material_co2e_kg: order.materialCo2eKg,
-        electricity_co2e_kg: order.electricityCo2eKg,
-        fuel_co2e_kg: order.fuelCo2eKg,
-        freight_co2e_kg: order.freightCo2eKg ?? 0,
-        total_order_co2e_kg: order.totalOrderCo2eKg,
-        per_part_co2e_kg: order.perPartCo2eKg,
         notes: order.notes || '',
-      }).catch(() => {
-        notify('warning', 'Order sync delayed', 'Saved locally; backend order sync failed.');
       });
+      const srv = res?.order;
+      if (!srv || !srv.id || !srv.certificate_no) {
+        throw new Error('Backend did not return a valid order ID and certificate number.');
+      }
+      const savedOrder: OrderCarbonRecord = {
+        ...order,
+        id: String(srv.id),
+        certificateNo: String(srv.certificate_no),
+        createdAt: srv.created_at ? String(srv.created_at).slice(0, 10) : order.createdAt,
+        materialCo2eKg: typeof srv.material_co2e_kg === 'number' ? srv.material_co2e_kg : order.materialCo2eKg,
+        electricityCo2eKg: typeof srv.electricity_co2e_kg === 'number' ? srv.electricity_co2e_kg : order.electricityCo2eKg,
+        fuelCo2eKg: typeof srv.fuel_co2e_kg === 'number' ? srv.fuel_co2e_kg : order.fuelCo2eKg,
+        freightCo2eKg: typeof srv.freight_co2e_kg === 'number' ? srv.freight_co2e_kg : order.freightCo2eKg,
+        totalOrderCo2eKg: typeof srv.total_order_co2e_kg === 'number' ? srv.total_order_co2e_kg : order.totalOrderCo2eKg,
+        perPartCo2eKg: typeof srv.per_part_co2e_kg === 'number' ? srv.per_part_co2e_kg : order.perPartCo2eKg,
+      };
+      setOrders((prev) => [savedOrder, ...prev.filter((o) => o.id !== savedOrder.id)]);
+      return savedOrder;
     }
+    setOrders((prev) => [order, ...prev]);
+    return order;
   };
   const deleteOrder = (id: string) => {
     setOrders((prev) => prev.filter((o) => o.id !== id));

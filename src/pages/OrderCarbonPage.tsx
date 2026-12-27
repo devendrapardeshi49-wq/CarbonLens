@@ -5,6 +5,7 @@ import {
   Calculator,
   CheckCircle2,
   FileText,
+  Loader2,
   Package,
   Printer,
   ShieldCheck,
@@ -58,6 +59,7 @@ export const OrderCarbonPage: React.FC = () => {
   const [freightTonneKm, setFreightTonneKm] = useState('1200');
   // By default, certificate reflects the LIVE CURRENT FORM; clicking a saved cert views that snapshot
   const [viewingSavedId, setViewingSavedId] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const todayIso = new Date().toISOString().slice(0, 10);
 
@@ -168,8 +170,9 @@ export const OrderCarbonPage: React.FC = () => {
     };
   }, [savedOrder, liveCalc, buyerName, partName, partNumber, todayIso, trustScore.overall]);
 
-  const handleIssueCertificate = (e: React.FormEvent) => {
+  const handleIssueCertificate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     if (!buyerName.trim() || !partName.trim()) {
       notify('error', 'Missing order info', 'Enter buyer name and part name.');
       return;
@@ -200,13 +203,24 @@ export const OrderCarbonPage: React.FC = () => {
       notes: `Allocated ${liveCalc.sharePct.toFixed(1)}% of verified monthly plant energy + ${formatNumber(liveCalc.totalBilletKg, 0)} kg billet input + ${formatNumber(liveCalc.freightTonneKm, 0)} tkm freight.`,
     };
 
-    addOrder(newOrder);
-    setViewingSavedId(newOrder.id);
-    notify(
-      'success',
-      'Order Carbon Certificate issued',
-      `${newOrder.certificateNo}: ${formatNumber(newOrder.perPartCo2eKg, 2)} kg CO₂e/part.`
-    );
+    setIsSubmitting(true);
+    try {
+      const savedOrder = await addOrder(newOrder);
+      setViewingSavedId(savedOrder.id);
+      notify(
+        'success',
+        'Order Carbon Certificate issued',
+        `${savedOrder.certificateNo}: ${formatNumber(savedOrder.perPartCo2eKg, 2)} kg CO₂e/part.`
+      );
+    } catch (err) {
+      notify(
+        'error',
+        'Failed to issue certificate',
+        err instanceof Error ? err.message : 'Unable to save order to the backend. Please try again.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const openLiveBreakdown = () => {
@@ -424,8 +438,20 @@ export const OrderCarbonPage: React.FC = () => {
             </div>
           </div>
 
-          <button type="submit" className="cl-btn-primary w-full">
-            <Award className="h-4 w-4" /> Save Snapshot to Issued Certificates
+          <button
+            type="submit"
+            disabled={isSubmitting}
+            className="cl-btn-primary w-full disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {isSubmitting ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" /> Saving Certificate...
+              </>
+            ) : (
+              <>
+                <Award className="h-4 w-4" /> Save Snapshot to Issued Certificates
+              </>
+            )}
           </button>
         </form>
 
