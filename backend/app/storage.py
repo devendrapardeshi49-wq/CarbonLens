@@ -30,6 +30,7 @@ COLLECTIONS = [
     "action_items",
     "passport_shares",
     "orders",
+    "roi_reports",
     "users",
     "sessions",
 ]
@@ -50,6 +51,7 @@ def _default_db() -> dict:
         "action_items": [],
         "passport_shares": [],
         "orders": [],
+        "roi_reports": [],
         "users": [],
         "sessions": [],
     }
@@ -106,6 +108,9 @@ class StorageManager:
                 self.mongo_db["orders"].create_index("id", unique=True)
                 self.mongo_db["orders"].create_index("business_id")
                 self.mongo_db["orders"].create_index("company_id")
+                self.mongo_db["roi_reports"].create_index("id", unique=True)
+                self.mongo_db["roi_reports"].create_index("business_id")
+                self.mongo_db["roi_reports"].create_index("company_id")
                 self.mongo_db["suppliers"].create_index("company_id")
                 self.mongo_db["documents"].create_index("company_id")
                 self.mongo_db["carbon_calculations"].create_index("company_id")

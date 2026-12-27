@@ -31,16 +31,15 @@ import {
 } from '../data/mockData';
 import {
   calculateCarbonTrustScore,
-  calculateOrderCarbon,
   deriveScope3FromDocuments,
   detectCarbonLeaks,
 } from '../utils/calculations';
-import { DEMO_BILL_TEXT, parseExtractedText } from '../services/documentExtractor';
 import {
   AuthUserDto,
   BackendHealth,
   apiCreateOrder,
   apiDeleteOrder,
+  apiListOrders,
   apiLogin,
   apiLogout,
   apiMe,
@@ -99,6 +98,70 @@ function mapBackendBusiness(raw: Record<string, unknown> | null, fallbackName = 
     })),
     registrationCompleted: Boolean(raw.registration_completed),
     updatedAt: String(raw.updated_at || new Date().toISOString().slice(0, 10)).slice(0, 10),
+  };
+}
+
+function buildBaseEmissionsFromBusiness(biz: BusinessProfile, existing: EmissionEntry[] = []): EmissionEntry[] {
+  const findDoc = (id: string) => existing.find((e) => e.id === id)?.documentId;
+  const make = (id: string, qty: number, factorId: string, label: string, cost: number): EmissionEntry | null => {
+    if (!qty || qty <= 0) return null;
+    const f = getFactorById(factorId);
+    if (!f) return null;
+    return {
+      id,
+      date: biz.updatedAt || new Date().toISOString().slice(0, 10),
+      month: biz.reportingPeriod || new Date().toISOString().slice(0, 7),
+      scope: f.scope,
+      category: f.category,
+      sourceName: label,
+      activityData: qty,
+      unit: f.unit,
+      emissionFactorId: f.id,
+      factorKgCo2e: f.factorKgCo2e,
+      factorSource: f.source,
+      factorVersion: f.version,
+      factorYear: f.year,
+      verificationStatus: f.verificationStatus,
+      co2eKg: Math.round(qty * f.factorKgCo2e * 100) / 100,
+      costInr: Math.round(cost),
+      qualityTier: f.tier,
+      documentId: findDoc(id),
+      notes: `Live-synced from Business Profile (${qty} ${f.unit} × ${f.factorKgCo2e} kg/${f.unit}).`,
+    };
+  };
+  return [
+    make('em-elec', biz.monthlyElectricityKwh, FACTOR_IDS.ELECTRICITY_CEA_V22, 'MSEDCL Plant Grid Electricity (Monthly)', biz.monthlyElectricityKwh * (biz.electricityTariffInr || 0)),
+    make('em-diesel', biz.monthlyDieselLitres, FACTOR_IDS.DIESEL, 'DG Set Diesel Consumption (Monthly)', biz.monthlyDieselLitres * 94),
+    make('em-lpg', biz.monthlyLpgKg, FACTOR_IDS.LPG, 'LPG Cylinders — Pre-heating & Process (Monthly)', biz.monthlyLpgKg * 93),
+    make('em-petrol', biz.monthlyPetrolLitres ?? 0, FACTOR_IDS.PETROL, 'Petrol Vehicles (Monthly)', (biz.monthlyPetrolLitres ?? 0) * 105),
+    make('em-png', biz.monthlyPngScm, FACTOR_IDS.PNG, 'PNG Natural Gas (Monthly)', biz.monthlyPngScm * 53),
+  ].filter((x): x is EmissionEntry => x !== null);
+}
+
+function mapBackendOrder(raw: Record<string, unknown>): OrderCarbonRecord {
+  return {
+    id: String(raw.id || `ord-${Date.now()}`),
+    certificateNo: String(raw.certificate_no || ''),
+    createdAt: String(raw.created_at || '').slice(0, 10),
+    buyerName: String(raw.buyer_name || ''),
+    partName: String(raw.part_name || ''),
+    partNumber: String(raw.part_number || ''),
+    quantity: Number(raw.quantity || 1),
+    materialFactorId: String(raw.material_factor_id || FACTOR_IDS.STEEL_PRIMARY),
+    materialWeightPerPartKg: Number(raw.material_weight_per_part_kg || 0),
+    billetInputWeightPerPartKg: Number(raw.billet_weight_per_part_kg || raw.material_weight_per_part_kg || 0),
+    freightTonneKm: Number(raw.freight_tonne_km || 0),
+    productionSharePct: Number(raw.production_share_pct || 0),
+    materialCo2eKg: Number(raw.material_co2e_kg || 0),
+    electricityCo2eKg: Number(raw.electricity_co2e_kg || 0),
+    fuelCo2eKg: Number(raw.fuel_co2e_kg || 0),
+    freightCo2eKg: Number(raw.freight_co2e_kg || 0),
+    totalOrderCo2eKg: Number(raw.total_order_co2e_kg || 0),
+    perPartCo2eKg: Number(raw.per_part_co2e_kg || 0),
+    trustScoreSnapshot: 0,
+    hasUnverifiedFactor: true,
+    linkedDocumentIds: [],
+    notes: String(raw.notes || ''),
   };
 }
 
@@ -300,12 +363,39 @@ export const CarbonLensProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           const mappedBiz = mapBackendBusiness(res.business, res.user.name, res.user.email);
           if (res.user.business_id) {
             loadScopedCache(`${STORAGE_PREFIX}${res.user.business_id}`, mappedBiz);
+            // Hydrate real saved emissions & orders straight from backend DB
+            setBaseEmissions(buildBaseEmissionsFromBusiness(mappedBiz));
+            apiListOrders(res.user.business_id)
+              .then((ordRes) => {
+                if (ordRes.orders.length > 0) {
+                  setOrders(ordRes.orders.map(mapBackendOrder));
+                }
+              })
+              .catch(() => {});
           } else {
             resetStateEmpty();
           }
         } else if (localStorage.getItem(DEMO_FLAG_KEY) === 'true') {
           setIsDemoAccount(true);
-          loadDemoRecords();
+          // Preserve demo edits/state across browser refresh (only reset if missing or legacy ID)
+          try {
+            const rawDemo = localStorage.getItem(`${STORAGE_PREFIX}demo`);
+            const parsed = rawDemo ? (JSON.parse(rawDemo) as Partial<StoredState>) : null;
+            if (parsed && parsed.business && parsed.business.businessId === INITIAL_BUSINESS_PROFILE.businessId) {
+              setBusiness(parsed.business);
+              setDocuments(parsed.documents ?? INITIAL_DOCUMENTS);
+              setBaseEmissions(parsed.baseEmissions ?? INITIAL_BASE_EMISSIONS);
+              setRoiOptions(parsed.roiOptions ?? INITIAL_ROI_OPTIONS);
+              setTasks(parsed.tasks ?? INITIAL_TASKS);
+              setOrders(parsed.orders ?? INITIAL_ORDERS);
+              setPassportPermissions(parsed.passportPermissions ?? INITIAL_PASSPORT_PERMISSIONS);
+              if (parsed.language) setLanguage(parsed.language);
+            } else {
+              loadDemoRecords();
+            }
+          } catch {
+            loadDemoRecords();
+          }
         }
       } catch {
         setAuthToken(null);
@@ -360,6 +450,14 @@ export const CarbonLensProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const biz = mapBackendBusiness(res.business, res.user.name, res.user.email);
       resetStateEmpty();
       setBusiness(biz);
+      setBaseEmissions(buildBaseEmissionsFromBusiness(biz));
+      if (biz.businessId) {
+        apiListOrders(biz.businessId)
+          .then((ordRes) => {
+            if (ordRes.orders.length > 0) setOrders(ordRes.orders.map(mapBackendOrder));
+          })
+          .catch(() => {});
+      }
     }
     return res.user;
   };
@@ -672,86 +770,34 @@ export const CarbonLensProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   }, [emissions, monthlyMetrics, roiOptions, business.annualTurnoverInr, business.monthlyElectricityKwh, business.electricityTariffInr, documents]);
 
   const runFullDemoFlow = (): OrderCarbonRecord => {
-    const parsedElec = parseExtractedText(
-      DEMO_BILL_TEXT.electricity,
-      'MSEDCL_Demo_Dec2026.pdf',
-      'electricity_bill',
-      'demo_sample',
-      96
-    );
-    const parsedSteel = parseExtractedText(
-      DEMO_BILL_TEXT.steelInvoice,
-      'BharatSteel_Demo_9104.pdf',
-      'purchase_invoice',
-      'demo_sample',
-      95
-    );
-    const ts = Date.now();
-    const elecDoc: DocumentRecord = {
-      id: `doc-demo-el-${ts}`,
-      fileName: 'MSEDCL_Demo_Dec2026.pdf',
-      fileSizeKb: 24,
-      fileType: 'application/pdf',
-      category: 'electricity_bill',
-      uploadedAt: new Date().toISOString().slice(0, 10),
-      ...parsedElec,
-      status: 'processed',
-    };
-    const steelDoc: DocumentRecord = {
-      id: `doc-demo-st-${ts}`,
-      fileName: 'BharatSteel_Demo_9104.pdf',
-      fileSizeKb: 31,
-      fileType: 'application/pdf',
-      category: 'purchase_invoice',
-      uploadedAt: new Date().toISOString().slice(0, 10),
-      ...parsedSteel,
-      status: documents.some((d) => d.invoiceNumber === parsedSteel.invoiceNumber)
-        ? 'duplicate_flagged'
-        : 'processed',
-    };
-    const nextDocs = [steelDoc, elecDoc, ...documents];
-    setDocuments(nextDocs);
+    // Always load the canonical, mathematically consistent Shree Ganesh Engineering Works
+    // DEMO dataset cleanly (never read stale closures or overwrite with legacy 25.8k kWh / 18.5t steel bills).
+    clearAllCarbonLensStorage();
+    localStorage.setItem(DEMO_FLAG_KEY, 'true');
+    setUser(null);
+    setIsDemoAccount(true);
+    loadDemoRecords();
 
-    const demoCalc = calculateOrderCarbon(
-      {
-        quantity: 500,
-        materialFactorId: FACTOR_IDS.STEEL_PRIMARY,
-        billetInputWeightPerPartKg: 4.1,
-        finishedPartWeightKg: 3.6,
-        productionSharePct: 10.0,
-        freightTonneKm: 800,
-      },
-      nextDocs,
-      emissions,
-      business
+    const demoS3 = deriveScope3FromDocuments(INITIAL_DOCUMENTS);
+    const demoAllEmissions = [...INITIAL_BASE_EMISSIONS, ...demoS3];
+    const demoCts = calculateCarbonTrustScore(
+      INITIAL_DOCUMENTS,
+      demoAllEmissions,
+      ['2026-09', '2026-10', '2026-11'],
+      INITIAL_BUSINESS_PROFILE
     );
-
     const demoOrder: OrderCarbonRecord = {
-      id: `ord-demo-${ts}`,
-      certificateNo: `CL-ORD-2026-${String(Math.floor(1000 + Math.random() * 8999))}`,
-      createdAt: new Date().toISOString().slice(0, 10),
-      buyerName: 'Aditya Birla / Hindalco Vendor Demo',
-      partName: 'Precision Forged Axle Flange',
-      partNumber: 'AXF-910-EN8',
-      quantity: demoCalc.qty,
-      materialFactorId: demoCalc.materialFactor.id,
-      materialWeightPerPartKg: demoCalc.finishedWeightPerPartKg,
-      billetInputWeightPerPartKg: demoCalc.billetWeightPerPartKg,
-      freightTonneKm: demoCalc.freightTonneKm,
-      productionSharePct: demoCalc.sharePct,
-      materialCo2eKg: demoCalc.materialCo2eKg,
-      electricityCo2eKg: demoCalc.electricityCo2eKg,
-      fuelCo2eKg: demoCalc.fuelCo2eKg,
-      freightCo2eKg: demoCalc.freightCo2eKg,
-      totalOrderCo2eKg: demoCalc.totalOrderCo2eKg,
-      perPartCo2eKg: demoCalc.perPartCo2eKg,
-      trustScoreSnapshot: trustScore.overall,
-      hasUnverifiedFactor: demoCalc.hasUnverifiedFactor,
-      linkedDocumentIds: demoCalc.linkedDocumentIds,
-      notes: 'Generated via one-click Load Demo flow using shared calculateOrderCarbon() engine.',
+      ...INITIAL_ORDERS[0],
+      trustScoreSnapshot: demoCts.overall,
     };
-    setOrders((prev) => [demoOrder, ...prev]);
-    notify('success', 'Demo pipeline complete', `Issued ${demoOrder.certificateNo}.`);
+    setOrders([demoOrder]);
+    notify(
+      'success',
+      'Demo dataset loaded',
+      `Shree Ganesh Engineering Works (DEMO): ${(
+        demoAllEmissions.reduce((s, e) => s + e.co2eKg, 0) / 1000
+      ).toFixed(2)} tCO₂e/mo · CTS ${demoCts.overall}/100.`
+    );
     return demoOrder;
   };
 

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Copy, Eye, FileText, Lock, Plus, ShieldCheck, UserCheck, X } from 'lucide-react';
 import { useCarbonLens } from '../context/CarbonLensContext';
 import {
+  API_CONFIG,
   PassportPayloadDto,
   PassportShareDto,
   apiCreatePassportShare,
@@ -222,7 +223,12 @@ export const SupplierPassportPage: React.FC = () => {
                     <Eye className="h-3.5 w-3.5" /> Buyer View
                   </button>
                   <button
-                    onClick={() => copyLink(`${window.location.origin}/api/passport/shared/${s.share_token}`)}
+                    onClick={() => {
+                      const base = API_CONFIG.baseUrl.startsWith('http')
+                        ? API_CONFIG.baseUrl
+                        : `${window.location.origin}${API_CONFIG.baseUrl}`;
+                      copyLink(`${base}/passport/shared/${s.share_token}`);
+                    }}
                     className="cl-btn-secondary py-1.5 text-xs"
                   >
                     <Copy className="h-3.5 w-3.5" /> Link

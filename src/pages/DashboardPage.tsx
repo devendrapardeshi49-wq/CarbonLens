@@ -195,10 +195,22 @@ export const DashboardPage: React.FC = () => {
         />
         <StatCard
           label="Carbon Trust Score"
-          value={`${trustScore.overall} / 100`}
-          trend={trustScore.grade}
+          value={
+            !isDemoAccount && emissions.length === 0 && trustScore.overall === 0
+              ? 'Not Calculated'
+              : `${trustScore.overall} / 100`
+          }
+          trend={
+            !isDemoAccount && emissions.length === 0 && trustScore.overall === 0
+              ? 'Add business data'
+              : trustScore.grade
+          }
           trendPositive={trustScore.overall >= 75}
-          subtext={`±${trustScore.uncertaintyBandPercent}% band`}
+          subtext={
+            !isDemoAccount && emissions.length === 0 && trustScore.overall === 0
+              ? 'no records yet'
+              : `±${trustScore.uncertaintyBandPercent}% band`
+          }
           icon={<ShieldCheck className="h-5 w-5" />}
           accent="teal"
           tooltip="Data reliability indicator — not a third-party certificate."

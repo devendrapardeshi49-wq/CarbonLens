@@ -6,7 +6,7 @@
  */
 
 export const API_CONFIG = {
-  baseUrl: import.meta.env.VITE_API_BASE_URL || '/api',
+  baseUrl: (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/+$/, ''),
   endpoints: {
     health: '/health',
     businessRegister: '/business/register',
@@ -333,6 +333,76 @@ export async function apiUpdateSupplier(supplierId: string, payload: Record<stri
 
 export async function apiDeleteSupplier(supplierId: string) {
   return fetchJson<{ deleted: boolean; id: string }>(`/suppliers/${encodeURIComponent(supplierId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export interface RoiReportItemDto {
+  id: string;
+  name: string;
+  category: string;
+  initial_investment_inr: number;
+  annual_net_savings_inr: number;
+  annual_reduction_kg: number;
+  roi_percent: number | null;
+  payback_months: number | null;
+  enabled: boolean;
+}
+
+export interface RoiReportDto {
+  id: string;
+  business_id: string;
+  company_id?: string;
+  owner_user_id?: string | null;
+  title: string;
+  source: string;
+  initial_investment_inr: number;
+  annual_net_savings_inr: number;
+  annual_electricity_savings_inr: number;
+  annual_fuel_savings_inr: number;
+  annual_maintenance_cost_inr: number;
+  roi_percent: number | null;
+  payback_months: number | null;
+  payback_years: number | null;
+  five_year_cumulative_savings_inr: number;
+  annual_reduction_kg: number;
+  items: RoiReportItemDto[];
+  notes: string;
+  created_at: string;
+  is_demo?: boolean;
+}
+
+export async function apiListRoiReports(businessId?: string) {
+  const qs = businessId ? `?business_id=${encodeURIComponent(businessId)}` : '';
+  return fetchJson<{ reports: RoiReportDto[] }>(`/roi/reports${qs}`);
+}
+
+export async function apiSaveRoiReport(payload: {
+  business_id?: string;
+  title: string;
+  source: string;
+  initial_investment_inr: number;
+  annual_net_savings_inr: number;
+  annual_electricity_savings_inr?: number;
+  annual_fuel_savings_inr?: number;
+  annual_maintenance_cost_inr?: number;
+  roi_percent: number | null;
+  payback_months: number | null;
+  payback_years: number | null;
+  five_year_cumulative_savings_inr: number;
+  annual_reduction_kg: number;
+  items: RoiReportItemDto[];
+  notes?: string;
+}) {
+  return fetchJson<{ report: RoiReportDto }>('/roi/reports', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function apiDeleteRoiReport(reportId: string) {
+  return fetchJson<{ deleted: boolean; id: string }>(`/roi/reports/${encodeURIComponent(reportId)}`, {
     method: 'DELETE',
   });
 }

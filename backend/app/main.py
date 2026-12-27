@@ -1329,6 +1329,95 @@ def roi_calculate_endpoint(payload: RoiCalculateIn):
     )
 
 
+class RoiReportItemIn(BaseModel):
+    id: str = ""
+    name: str = Field(..., min_length=1)
+    category: str = ""
+    initial_investment_inr: float = Field(default=0, ge=0)
+    annual_net_savings_inr: float = 0
+    annual_reduction_kg: float = Field(default=0, ge=0)
+    roi_percent: Optional[float] = None
+    payback_months: Optional[float] = None
+    enabled: bool = True
+
+
+class RoiReportCreateIn(BaseModel):
+    business_id: Optional[str] = None
+    title: str = Field(..., min_length=2)
+    source: str = "portfolio"
+    initial_investment_inr: float = Field(default=0, ge=0)
+    annual_net_savings_inr: float = 0
+    annual_electricity_savings_inr: float = 0
+    annual_fuel_savings_inr: float = 0
+    annual_maintenance_cost_inr: float = 0
+    roi_percent: Optional[float] = None
+    payback_months: Optional[float] = None
+    payback_years: Optional[float] = None
+    five_year_cumulative_savings_inr: float = 0
+    annual_reduction_kg: float = Field(default=0, ge=0)
+    items: list[RoiReportItemIn] = Field(default_factory=list)
+    notes: str = ""
+
+
+@app.get("/api/roi/reports")
+def list_roi_reports(request: Request, business_id: Optional[str] = None):
+    user = _req_user(request)
+    target = enforce_business_access(user, business_id) if (user.get("role") != "admin" or business_id) else None
+    items = storage.list_items("roi_reports")
+    if target:
+        items = [r for r in items if (r.get("business_id") or r.get("company_id")) == target]
+    items.sort(key=lambda r: str(r.get("created_at") or ""), reverse=True)
+    return {"reports": items}
+
+
+@app.post("/api/roi/reports")
+def create_roi_report(payload: RoiReportCreateIn, request: Request):
+    user = _req_user(request)
+    biz_id = enforce_business_access(user, payload.business_id)
+    import hashlib as _hl
+
+    fp_raw = (
+        f"{biz_id}|{payload.title.strip().lower()}|{round(payload.initial_investment_inr, 2)}|"
+        f"{round(payload.annual_net_savings_inr, 2)}|{round(payload.annual_reduction_kg, 2)}|"
+        f"{len(payload.items)}"
+    )
+    fingerprint = _hl.sha256(fp_raw.encode("utf-8")).hexdigest()[:20]
+
+    existing = [
+        r for r in storage.list_items("roi_reports")
+        if (r.get("business_id") or r.get("company_id")) == biz_id and r.get("fingerprint") == fingerprint
+    ]
+    if existing:
+        raise HTTPException(
+            status_code=409,
+            detail="An identical ROI report with the same title, investment, savings, and emission reduction is already saved.",
+        )
+
+    rid = f"roi-{uuid.uuid4().hex[:10]}"
+    now_iso = datetime.now(timezone.utc).isoformat()
+    rec = payload.model_dump()
+    rec["id"] = rid
+    rec["business_id"] = biz_id
+    rec["company_id"] = biz_id
+    rec["owner_user_id"] = user.get("id")
+    rec["fingerprint"] = fingerprint
+    rec["created_at"] = now_iso
+    storage.upsert_item("roi_reports", rid, rec)
+    return {"report": rec}
+
+
+@app.delete("/api/roi/reports/{report_id}")
+def delete_roi_report(report_id: str, request: Request):
+    user = _req_user(request)
+    existing = storage.get_by_id("roi_reports", report_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="ROI report not found.")
+    enforce_business_access(user, existing.get("business_id") or existing.get("company_id"))
+    remaining = [r for r in storage.list_items("roi_reports") if r.get("id") != report_id]
+    storage.replace_collection("roi_reports", remaining)
+    return {"deleted": True, "id": report_id}
+
+
 @app.post("/api/carbontwin/simulate")
 def carbontwin_simulate_endpoint(payload: CarbonTwinSimulateIn):
     try:

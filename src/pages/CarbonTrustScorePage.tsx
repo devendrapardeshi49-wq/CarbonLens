@@ -105,7 +105,9 @@ export const CarbonTrustScorePage: React.FC = () => {
               <span className="font-display text-5xl font-extrabold text-[#0B2F24] cl-tabular">
                 {trustScore.overall}
               </span>
-              <span className="text-xs font-semibold text-[#475569]">out of 100</span>
+              <span className="text-xs font-semibold text-[#475569]">
+                {trustScore.overall === 0 && documents.length === 0 ? 'Not Calculated' : 'out of 100'}
+              </span>
             </div>
           </div>
 
