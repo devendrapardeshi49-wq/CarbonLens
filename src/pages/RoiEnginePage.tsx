@@ -85,12 +85,11 @@ export const RoiEnginePage: React.FC = () => {
     business,
     roiOptions,
     updateRoiOption,
-    backendHealth,
     notify,
   } = useCarbonLens();
 
   const businessId = business.businessId || user?.business_id || '';
-  const canCallApi = Boolean(backendHealth && user && !isDemoAccount && businessId);
+  const canCallApi = Boolean(user && !isDemoAccount && businessId);
 
   // Quick ROI Calculator — starts EMPTY for real new accounts (never hardcoded demo ₹!)
   const [calcInv, setCalcInv] = useState<string>(() => (isDemoAccount ? '75000' : ''));
@@ -108,6 +107,7 @@ export const RoiEnginePage: React.FC = () => {
   const [loadingReports, setLoadingReports] = useState(false);
   const [savingReport, setSavingReport] = useState(false);
   const [importingRecs, setImportingRecs] = useState(false);
+  const [recsError, setRecsError] = useState<string | null>(null);
   const [liveRecRows, setLiveRecRows] = useState<
     {
       id: string;
@@ -167,6 +167,7 @@ export const RoiEnginePage: React.FC = () => {
       return;
     }
     setImportingRecs(true);
+    setRecsError(null);
     try {
       const res = await apiGenerateRecommendations(businessId, {
         business_id: businessId,
@@ -195,8 +196,9 @@ export const RoiEnginePage: React.FC = () => {
           enabled: true,
         }))
       );
-    } catch {
+    } catch (err) {
       setLiveRecRows([]);
+      setRecsError(err instanceof Error ? err.message : 'Unable to load recommendation-linked ROI options.');
     } finally {
       setImportingRecs(false);
     }
@@ -644,8 +646,14 @@ export const RoiEnginePage: React.FC = () => {
         </div>
       </div>
 
-      {/* Empty State for New Live Accounts Without Activity Data */}
-      {!isDemoAccount && effectiveOptions.length === 0 && (
+      {/* Empty State / Error State for New Live Accounts */}
+      {!isDemoAccount && recsError && (
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-4 text-xs text-[#991B1B]">
+          <span><strong>Could not load recommendation-linked ROI options:</strong> {recsError}</span>
+          <button type="button" onClick={loadLiveRecommendationsForRoi} className="cl-btn-secondary py-1 px-2.5 text-[11px]">Retry</button>
+        </div>
+      )}
+      {!isDemoAccount && !recsError && effectiveOptions.length === 0 && (
         <div className="cl-card-beige p-6 mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <h2 className="text-sm font-bold text-[#0B2F24] flex items-center gap-2">
@@ -656,6 +664,9 @@ export const RoiEnginePage: React.FC = () => {
             </p>
           </div>
           <div className="flex flex-wrap gap-2 shrink-0">
+            <Link to="/documents" className="cl-btn-secondary text-xs">
+              Upload Bills
+            </Link>
             <Link to="/register-business" className="cl-btn-primary text-xs">
               Enter Business Data
             </Link>
@@ -670,8 +681,8 @@ export const RoiEnginePage: React.FC = () => {
           <h2 className="text-base font-bold text-[#0B2F24] flex items-center gap-2">
             <Calculator className="h-4 w-4 text-[#00A676]" /> Quick ROI Calculator
           </h2>
-          <Badge variant={isDemoAccount ? 'amber' : backendHealth ? 'teal' : 'slate'}>
-            {isDemoAccount ? 'DEMO MODE' : backendHealth ? 'Live Backend API' : 'Offline Math'}
+          <Badge variant={isDemoAccount ? 'amber' : canCallApi ? 'teal' : 'slate'}>
+            {isDemoAccount ? 'DEMO MODE' : canCallApi ? 'Live Backend API' : 'Offline Math'}
           </Badge>
         </div>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5 text-xs mb-4">

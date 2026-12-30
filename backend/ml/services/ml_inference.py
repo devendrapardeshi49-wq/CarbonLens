@@ -10,7 +10,9 @@ import numpy as np
 import pandas as pd
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
+ANOM_V2_PATH = PROJECT_ROOT / "backend" / "ml" / "models" / "anomaly_detection" / "anomaly_model_v2.joblib"
 ANOM_PATH = PROJECT_ROOT / "backend" / "ml" / "models" / "anomaly_detection" / "anomaly_model_v1.joblib"
+FCST_V2_PATH = PROJECT_ROOT / "backend" / "ml" / "models" / "energy_forecasting" / "forecast_model_v2.joblib"
 FCST_PATH = PROJECT_ROOT / "backend" / "ml" / "models" / "energy_forecasting" / "forecast_model_v1.joblib"
 REGISTRY_PATH = PROJECT_ROOT / "backend" / "ml" / "models" / "model_metadata" / "registry.json"
 
@@ -20,15 +22,21 @@ _fcst_cache = None
 
 def _load_anom():
     global _anom_cache
-    if _anom_cache is None and ANOM_PATH.exists():
-        _anom_cache = joblib.load(ANOM_PATH)
+    if _anom_cache is None:
+        if ANOM_V2_PATH.exists():
+            _anom_cache = joblib.load(ANOM_V2_PATH)
+        elif ANOM_PATH.exists():
+            _anom_cache = joblib.load(ANOM_PATH)
     return _anom_cache
 
 
 def _load_fcst():
     global _fcst_cache
-    if _fcst_cache is None and FCST_PATH.exists():
-        _fcst_cache = joblib.load(FCST_PATH)
+    if _fcst_cache is None:
+        if FCST_V2_PATH.exists():
+            _fcst_cache = joblib.load(FCST_V2_PATH)
+        elif FCST_PATH.exists():
+            _fcst_cache = joblib.load(FCST_PATH)
     return _fcst_cache
 
 
@@ -145,16 +153,25 @@ def predict_forecast(daily_history_kwh: list[float], start_month: int = 12, star
     predictions = []
     for step in range(1, 8):
         dow = (start_day_of_week + step) % 7
+        prev_dow = (start_day_of_week + step - 1) % 7
         is_wknd = 1 if dow >= 5 else 0
+        prev_is_wknd = 1 if prev_dow >= 5 else 0
         lag_1 = series[-1]
         lag_7 = series[-7]
         roll_mean = float(np.mean(series[-7:]))
         roll_std = float(np.std(series[-7:]))
 
-        X_row = pd.DataFrame(
-            [[lag_1, lag_7, roll_mean, roll_std, is_wknd, dow, start_month]],
-            columns=feature_cols,
-        )
+        row_map = {
+            "lag_1d_kwh": lag_1,
+            "lag_7d_kwh": lag_7,
+            "rolling_7d_mean_kwh": roll_mean,
+            "rolling_7d_std_kwh": roll_std,
+            "is_weekend": is_wknd,
+            "prev_is_weekend": prev_is_wknd,
+            "day_of_week": dow,
+            "month": start_month,
+        }
+        X_row = pd.DataFrame([[row_map[c] for c in feature_cols]], columns=feature_cols)
         pred_kwh = max(0.0, float(model.predict(X_row)[0]))
         series.append(pred_kwh)
         predictions.append({

@@ -100,8 +100,12 @@ def generate_recommendations(
             tariff = float(business["electricity_tariff_inr"])
         except (TypeError, ValueError) as exc:
             raise ValueError(f"Invalid numeric value for 'electricity_tariff_inr' ({business['electricity_tariff_inr']!r}).") from exc
-        if tariff <= 0:
+        if tariff < 0:
             raise ValueError(f"electricity_tariff_inr must be greater than 0 (got {tariff}).")
+        if tariff == 0:
+            if monthly_elec_kwh > 0:
+                raise ValueError(f"electricity_tariff_inr must be greater than 0 (got {tariff}).")
+            tariff = 9.2
     else:
         tariff = 9.2
 
@@ -110,8 +114,12 @@ def generate_recommendations(
             pf = float(business["power_factor"])
         except (TypeError, ValueError) as exc:
             raise ValueError(f"Invalid numeric value for 'power_factor' ({business['power_factor']!r}).") from exc
-        if pf <= 0 or pf > 1.0:
+        if pf < 0 or pf > 1.0:
             raise ValueError(f"power_factor must be between 0 (exclusive) and 1.0 (got {pf}).")
+        if pf == 0:
+            if monthly_elec_kwh > 0:
+                raise ValueError(f"power_factor must be between 0 (exclusive) and 1.0 (got {pf}).")
+            pf = 0.99
     else:
         pf = 0.99
 

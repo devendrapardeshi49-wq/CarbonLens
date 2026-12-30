@@ -6,6 +6,7 @@ import { AppLayout } from './layouts/AppLayout';
 import { LandingPage } from './pages/LandingPage';
 import { AuthPage } from './pages/AuthPage';
 import { BusinessRegistrationPage } from './pages/BusinessRegistrationPage';
+import { OnboardingPage } from './pages/OnboardingPage';
 import { OrderCarbonPage } from './pages/OrderCarbonPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { DocumentsPage } from './pages/DocumentsPage';
@@ -85,6 +86,7 @@ export function App() {
                 </ProtectedRoute>
               }
             />
+            <Route path="/onboarding" element={<OnboardingPage />} />
             <Route path="/order-carbon" element={<OrderCarbonPage />} />
             <Route path="/dashboard" element={<DashboardPage />} />
             <Route path="/register-business" element={<BusinessRegistrationPage />} />

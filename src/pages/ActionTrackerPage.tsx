@@ -29,12 +29,15 @@ const STATUS_VARIANT: Record<ActionStatus5, 'slate' | 'forest' | 'gold' | 'teal'
 };
 
 export const ActionTrackerPage: React.FC = () => {
-  const { business, user, isDemoAccount, tasks, addTask, updateTask, deleteTask, backendHealth, notify } = useCarbonLens();
+  const { business, user, isDemoAccount, tasks, addTask, updateTask, deleteTask, notify } = useCarbonLens();
   const businessId = business.businessId || user?.business_id || '';
-  const canCallApi = Boolean(backendHealth && user && !isDemoAccount && businessId);
+  const canCallApi = Boolean(user && !isDemoAccount && businessId);
 
   const [actions, setActions] = useState<ActionItemDto[]>([]);
   const [loading, setLoading] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, {
     elecSaved: string;
@@ -85,6 +88,7 @@ export const ActionTrackerPage: React.FC = () => {
     }
     if (!canCallApi) return;
     setLoading(true);
+    setLoadError(null);
     try {
       const res = await apiListActions(businessId);
       setActions(res.actions);
@@ -100,7 +104,9 @@ export const ActionTrackerPage: React.FC = () => {
       }
       setDrafts(nextDrafts);
     } catch (err) {
-      notify('error', 'Failed to load actions', err instanceof Error ? err.message : 'Check backend.');
+      const msg = err instanceof Error ? err.message : 'Unable to load actions from server.';
+      setLoadError(msg);
+      notify('error', 'Failed to load actions', msg);
     } finally {
       setLoading(false);
     }
@@ -122,7 +128,14 @@ export const ActionTrackerPage: React.FC = () => {
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
+    if (creating) return;
+    setFormError(null);
+    if (!title.trim() || title.trim().length < 2) {
+      const msg = 'Please enter an action title (at least 2 characters).';
+      setFormError(msg);
+      notify('error', 'Validation error', msg);
+      return;
+    }
     if (isDemoAccount) {
       addTask({
         id: `task-demo-${Date.now()}`,
@@ -143,11 +156,14 @@ export const ActionTrackerPage: React.FC = () => {
       return;
     }
     if (!canCallApi) {
-      notify('warning', isDemoAccount ? 'Demo mode' : 'Sign in required', isDemoAccount ? 'Sign in to a real business account to save actions.' : 'Start FastAPI on port 8000 and sign in to persist actions.');
+      const msg = 'Please sign in with an active business account to save actions.';
+      setFormError(msg);
+      notify('warning', 'Sign in required', msg);
       return;
     }
+    setCreating(true);
     try {
-      await apiCreateAction({
+      const res = await apiCreateAction({
         business_id: businessId,
         title: title.trim(),
         responsible_person: owner.trim() || 'Plant Operations',
@@ -157,12 +173,21 @@ export const ActionTrackerPage: React.FC = () => {
         estimated_annual_savings_inr: Number(estSavings) || 0,
         estimated_co2e_reduction_kg: Math.max(0, Number(estReduction) || 0),
       });
+      const created = res?.action;
+      if (!created || !created.id) {
+        throw new Error('Server did not confirm the saved action.');
+      }
+      setActions((prev) => [created, ...prev.filter((a) => a.id !== created.id)]);
       setTitle('');
       setOwner('');
-      await fetchActions();
-      notify('success', 'Action saved to backend', 'Estimated values remain separate from actuals until measured data is entered.');
+      setLoadError(null);
+      notify('success', 'Action saved', `"${created.title}" persisted to your account. Estimates stay separate from verified actuals.`);
     } catch (err) {
-      notify('error', 'Failed to create action', err instanceof Error ? err.message : 'Check input.');
+      const msg = err instanceof Error ? err.message : 'Unable to save action. Please try again.';
+      setFormError(msg);
+      notify('error', 'Failed to create action', msg);
+    } finally {
+      setCreating(false);
     }
   };
 
@@ -240,15 +265,16 @@ export const ActionTrackerPage: React.FC = () => {
         subtitle="Backend-persisted implementation tracker supporting Recommended, Planned, In Progress, Completed & On Hold — strictly separating estimates from verified actuals."
         badge={businessId}
         actions={
-          <button onClick={fetchActions} disabled={loading || !backendHealth} className="cl-btn-secondary text-xs">
+          <button onClick={fetchActions} disabled={loading} className="cl-btn-secondary text-xs">
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
           </button>
         }
       />
 
-      {!backendHealth && !isDemoAccount && (
-        <div className="mb-6 rounded-xl border border-[#EFE1BE] bg-[#FFF7E6] p-4 text-xs text-[#9A5B0B]">
-          FastAPI backend offline on port <code className="font-mono">8000</code>. Start the backend server to load and persist actions.
+      {loadError && !isDemoAccount && (
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-4 text-xs text-[#991B1B]">
+          <span><strong>Could not load actions:</strong> {loadError}</span>
+          <button type="button" onClick={fetchActions} className="cl-btn-secondary py-1 px-2.5 text-[11px]">Retry</button>
         </div>
       )}
       {isDemoAccount && (
@@ -294,6 +320,11 @@ export const ActionTrackerPage: React.FC = () => {
         <h2 className="text-sm font-bold text-[#0B2F24] mb-3 flex items-center gap-2">
           <Plus className="h-4 w-4 text-[#00A676]" /> Add Reduction Action
         </h2>
+        {formError && (
+          <div className="mb-3 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs text-[#991B1B]">
+            {formError}
+          </div>
+        )}
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 items-end">
           <div className="lg:col-span-2">
             <label className="cl-label">Action Title</label>
@@ -344,8 +375,8 @@ export const ActionTrackerPage: React.FC = () => {
               <label className="cl-label">Est. Cut (kg CO₂e/yr)</label>
               <input type="number" min={0} className="cl-input text-xs cl-tabular" value={estReduction} onChange={(e) => setEstReduction(e.target.value)} />
             </div>
-            <button type="submit" disabled={!backendHealth} className="cl-btn-primary py-2.5 text-xs shrink-0">
-              <Plus className="h-4 w-4" /> Save
+            <button type="submit" disabled={creating} className="cl-btn-primary py-2.5 text-xs shrink-0 disabled:opacity-60">
+              <Plus className="h-4 w-4" /> {creating ? 'Saving...' : 'Save'}
             </button>
           </div>
         </div>

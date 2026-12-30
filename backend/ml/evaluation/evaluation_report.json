@@ -1,15 +1,23 @@
 {
-  "trained_at": "2026-12-25T06:07:04.552587+00:00",
-  "carbonlens_ml_version": "1.0.0",
+  "trained_at": "2026-12-30T11:58:51.161957+00:00",
+  "carbonlens_ml_version": "2.0.0",
+  "runtime_versions": {
+    "python": "3.13.15",
+    "scikit_learn": "1.10.0",
+    "numpy": "2.5.5",
+    "scipy": "1.18.1",
+    "joblib": "1.6.0"
+  },
   "models": {
     "anomaly_detection": {
       "model_name": "Energy Consumption Anomaly Detector",
-      "version": "1.0.0",
+      "version": "2.0.0",
       "selected_algorithm": "IsolationForest",
-      "saved_path": "backend/ml/models/anomaly_detection/anomaly_model_v1.joblib",
+      "saved_path": "backend/ml/models/anomaly_detection/anomaly_model_v2.joblib",
+      "legacy_v1_path": "backend/ml/models/anomaly_detection/anomaly_model_v1.joblib",
       "training_dataset": "datasets/synthetic_msme/synthetic_indian_msme_8000.csv (SYNTHETIC)",
       "is_synthetic_evaluation": true,
-      "split_strategy": "Group split by business_id (75% train / 25% test \u2014 prevents leakage)",
+      "split_strategy": "Group split by business_id (60% train / 15% val / 25% holdout test; industry medians fit strictly on train+val \u2014 leakage fixed)",
       "train_rows": 6000,
       "test_rows": 2000,
       "feature_cols": [
@@ -20,13 +28,13 @@
       ],
       "comparison": {
         "IsolationForest": {
-          "precision": 0.8169,
+          "precision": 0.8227,
           "recall": 0.8,
-          "f1_score": 0.8084,
+          "f1_score": 0.8112,
           "confusion_matrix": [
             [
-              1829,
-              26
+              1830,
+              25
             ],
             [
               29,
@@ -35,29 +43,82 @@
           ]
         },
         "LocalOutlierFactor": {
-          "precision": 0.3462,
-          "recall": 0.3103,
-          "f1_score": 0.3273,
+          "precision": 0.3438,
+          "recall": 0.3034,
+          "f1_score": 0.3223,
           "confusion_matrix": [
             [
-              1770,
-              85
+              1771,
+              84
             ],
             [
-              100,
-              45
+              101,
+              44
             ]
           ]
         }
       },
+      "supervised_synthetic_benchmarks_not_deployed": {
+        "note": "Reported for scientific transparency ONLY. Supervised models fit synthetic injection rules and are NOT deployed as real-world anomaly detectors.",
+        "models": {
+          "LogisticRegression_balanced": {
+            "precision": 0.9926,
+            "recall": 0.931,
+            "f1_score": 0.9609,
+            "confusion_matrix": [
+              [
+                1854,
+                1
+              ],
+              [
+                10,
+                135
+              ]
+            ],
+            "val_tuned_threshold": 0.93
+          },
+          "RandomForest_balanced": {
+            "precision": 0.96,
+            "recall": 0.9931,
+            "f1_score": 0.9763,
+            "confusion_matrix": [
+              [
+                1849,
+                6
+              ],
+              [
+                1,
+                144
+              ]
+            ],
+            "val_tuned_threshold": 0.4
+          },
+          "HistGradientBoosting_balanced": {
+            "precision": 0.9477,
+            "recall": 1.0,
+            "f1_score": 0.9732,
+            "confusion_matrix": [
+              [
+                1847,
+                8
+              ],
+              [
+                0,
+                145
+              ]
+            ],
+            "val_tuned_threshold": 0.21
+          }
+        }
+      },
       "selected_metrics": {
-        "precision": 0.8169,
+        "precision": 0.8227,
         "recall": 0.8,
-        "f1_score": 0.8084,
+        "f1_score": 0.8112,
         "confusion_matrix": [
           [
-            1829,
-            26
+            1830,
+            25
           ],
           [
             29,
@@ -73,18 +134,20 @@
       },
       "limitations": [
         "Precision/Recall/F1 are computed on SYNTHETIC injected anomalies \u2014 NOT real MSME audit logs.",
-        "Uses intensity features (kWh/tonne, ratio vs prev month) so large efficient factories are not blindly flagged.",
+        "Fixed prior train/test leakage where industry medians were computed over the entire dataset.",
+        "Production model intentionally remains unsupervised IsolationForest so unseen real-world anomalies are flagged without overfitting synthetic injection rules.",
         "Anomalies always recommend manual review rather than automatic inefficiency labels."
       ]
     },
     "energy_forecasting": {
       "model_name": "Energy Consumption Forecaster (Next-Day Plant Load)",
-      "version": "1.0.0",
-      "selected_algorithm": "LinearRegression",
-      "saved_path": "backend/ml/models/energy_forecasting/forecast_model_v1.joblib",
+      "version": "2.0.0",
+      "selected_algorithm": "Ridge_OHE_DayOfWeek",
+      "saved_path": "backend/ml/models/energy_forecasting/forecast_model_v2.joblib",
+      "legacy_v1_path": "backend/ml/models/energy_forecasting/forecast_model_v1.joblib",
       "training_dataset": "datasets/processed/steel_daily_aggregated.csv (REAL UCI Steel 2018)",
       "is_synthetic_evaluation": false,
-      "split_strategy": "Strict chronological 80% train / 20% test (no random shuffle)",
+      "split_strategy": "Strict chronological 80% train / 20% test with 5-fold TimeSeriesSplit CV on train only (no random shuffle)",
       "train_rows": 286,
       "test_rows": 72,
       "feature_cols": [
@@ -93,33 +156,197 @@
         "rolling_7d_mean_kwh",
         "rolling_7d_std_kwh",
         "is_weekend",
-        "day_of_week",
-        "month"
+        "prev_is_weekend",
+        "day_of_week"
       ],
+      "baselines": {
+        "HistoricalMean": {
+          "MAE_kwh": 996.7,
+          "RMSE_kwh": 1274.38,
+          "MAPE_pct": 154.46,
+          "sMAPE_pct": 49.56,
+          "R2": -0.0442
+        },
+        "MovingAverage_7d": {
+          "MAE_kwh": 943.24,
+          "RMSE_kwh": 1188.19,
+          "MAPE_pct": 133.36,
+          "sMAPE_pct": 48.82,
+          "R2": 0.0923
+        },
+        "Naive_lag1d": {
+          "MAE_kwh": 1051.39,
+          "RMSE_kwh": 1409.94,
+          "MAPE_pct": 107.01,
+          "sMAPE_pct": 56.24,
+          "R2": -0.2781
+        },
+        "SeasonalNaive_lag7d": {
+          "MAE_kwh": 824.28,
+          "RMSE_kwh": 1096.19,
+          "MAPE_pct": 80.21,
+          "sMAPE_pct": 40.63,
+          "R2": 0.2274
+        }
+      },
+      "cv_5fold_chronological": {
+        "LinearRegression_v1": {
+          "cv_RMSE_kwh": 1000.3,
+          "cv_R2": 0.3042
+        },
+        "RandomForestRegressor": {
+          "cv_RMSE_kwh": 920.96,
+          "cv_R2": 0.4226
+        },
+        "GradientBoostingRegressor": {
+          "cv_RMSE_kwh": 1205.56,
+          "cv_R2": -0.2689
+        },
+        "Ridge_OHE_DayOfWeek": {
+          "cv_RMSE_kwh": 850.94,
+          "cv_R2": 0.5129
+        }
+      },
       "comparison": {
-        "LinearRegression": {
-          "MAE_kwh": 611.39,
-          "RMSE_kwh": 806.74,
-          "R2": 0.5816
+        "LinearRegression_v1": {
+          "MAE_kwh": 609.05,
+          "RMSE_kwh": 805.51,
+          "MAPE_pct": 52.26,
+          "sMAPE_pct": 37.22,
+          "R2": 0.5828
         },
         "RandomForestRegressor": {
           "MAE_kwh": 651.61,
           "RMSE_kwh": 864.87,
+          "MAPE_pct": 77.65,
+          "sMAPE_pct": 36.88,
           "R2": 0.5191
         },
         "GradientBoostingRegressor": {
           "MAE_kwh": 770.85,
           "RMSE_kwh": 1017.49,
+          "MAPE_pct": 99.14,
+          "sMAPE_pct": 42.06,
           "R2": 0.3344
+        },
+        "Ridge_OHE_DayOfWeek": {
+          "MAE_kwh": 601.96,
+          "RMSE_kwh": 799.45,
+          "MAPE_pct": 61.47,
+          "sMAPE_pct": 35.18,
+          "R2": 0.5891
         }
       },
       "selected_metrics": {
-        "MAE_kwh": 611.39,
-        "RMSE_kwh": 806.74,
-        "R2": 0.5816
+        "MAE_kwh": 601.96,
+        "RMSE_kwh": 799.45,
+        "MAPE_pct": 61.47,
+        "sMAPE_pct": 35.18,
+        "R2": 0.5891
       },
+      "sample_actual_vs_predicted": [
+        {
+          "date": "2018-10-21",
+          "day_of_week": 6,
+          "actual_kwh": 362.57,
+          "predicted_kwh": 1228.68,
+          "error_kwh": 866.11
+        },
+        {
+          "date": "2018-10-22",
+          "day_of_week": 0,
+          "actual_kwh": 3109.09,
+          "predicted_kwh": 3102.92,
+          "error_kwh": -6.17
+        },
+        {
+          "date": "2018-10-23",
+          "day_of_week": 1,
+          "actual_kwh": 3710.86,
+          "predicted_kwh": 3158.63,
+          "error_kwh": -552.23
+        },
+        {
+          "date": "2018-10-24",
+          "day_of_week": 2,
+          "actual_kwh": 2412.29,
+          "predicted_kwh": 3168.02,
+          "error_kwh": 755.73
+        },
+        {
+          "date": "2018-10-25",
+          "day_of_week": 3,
+          "actual_kwh": 3005.51,
+          "predicted_kwh": 2997.75,
+          "error_kwh": -7.76
+        },
+        {
+          "date": "2018-10-26",
+          "day_of_week": 4,
+          "actual_kwh": 3206.45,
+          "predicted_kwh": 3054.43,
+          "error_kwh": -152.02
+        },
+        {
+          "date": "2018-10-27",
+          "day_of_week": 5,
+          "actual_kwh": 1575.63,
+          "predicted_kwh": 1494.44,
+          "error_kwh": -81.19
+        },
+        {
+          "date": "2018-10-28",
+          "day_of_week": 6,
+          "actual_kwh": 292.97,
+          "predicted_kwh": 761.29,
+          "error_kwh": 468.32
+        },
+        {
+          "date": "2018-10-29",
+          "day_of_week": 0,
+          "actual_kwh": 3918.15,
+          "predicted_kwh": 2861.03,
+          "error_kwh": -1057.12
+        },
+        {
+          "date": "2018-10-30",
+          "day_of_week": 1,
+          "actual_kwh": 3023.8,
+          "predicted_kwh": 3534.92,
+          "error_kwh": 511.12
+        },
+        {
+          "date": "2018-10-31",
+          "day_of_week": 2,
+          "actual_kwh": 3980.83,
+          "predicted_kwh": 2876.68,
+          "error_kwh": -1104.15
+        },
+        {
+          "date": "2018-11-01",
+          "day_of_week": 3,
+          "actual_kwh": 2867.08,
+          "predicted_kwh": 3621.89,
+          "error_kwh": 754.81
+        },
+        {
+          "date": "2018-11-02",
+          "day_of_week": 4,
+          "actual_kwh": 3029.44,
+          "predicted_kwh": 3049.59,
+          "error_kwh": 20.15
+        },
+        {
+          "date": "2018-11-03",
+          "day_of_week": 5,
+          "actual_kwh": 1906.57,
+          "predicted_kwh": 1489.02,
+          "error_kwh": -417.55
+        }
+      ],
       "limitations": [
         "Trained on 2018 Korean steel-plant daily load (358 usable days) \u2014 NOT Indian MSME tariff/seasonal data.",
+        "Largest residuals occur on unannounced holidays (e.g. Dec 25, Dec 31) and weekend overtime shifts \u2014 unavailable in univariate lag data.",
         "Requires >= 7 prior periods for lag features; forecasts degrade when historical data is sparse.",
         "Does NOT substitute for metered utility bills in Scope 2 carbon accounting."
       ]

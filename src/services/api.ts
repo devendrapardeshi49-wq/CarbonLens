@@ -410,7 +410,7 @@ export async function apiDeleteRoiReport(reportId: string) {
 export async function checkBackendHealth(): Promise<BackendHealth | null> {
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2200);
+    const timer = setTimeout(() => controller.abort(), 15000);
     const data = await fetchJson<BackendHealth>(API_CONFIG.endpoints.health, {
       signal: controller.signal,
     });

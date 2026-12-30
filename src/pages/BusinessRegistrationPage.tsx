@@ -292,6 +292,14 @@ export const BusinessRegistrationPage: React.FC = () => {
         registrationCompleted: true,
       });
 
+      const wasFirstRegistration = !business.registrationCompleted;
+      const hasActivityData =
+        (Number(form.monthlyElectricityKwh) || 0) > 0 ||
+        (Number(form.monthlyDieselLitres) || 0) > 0 ||
+        (Number(form.monthlyPetrolLitres) || 0) > 0 ||
+        (Number(form.monthlyLpgKg) || 0) > 0 ||
+        (Number(form.monthlyPngScm) || 0) > 0;
+
       const warnCount = res.validation_warnings?.length || 0;
       notify(
         warnCount > 0 ? 'warning' : 'success',
@@ -301,7 +309,7 @@ export const BusinessRegistrationPage: React.FC = () => {
           : 'Your business profile is saved and synced across CarbonLens.'
       );
       setSavingApi(false);
-      navigate('/dashboard');
+      navigate(wasFirstRegistration && !hasActivityData ? '/onboarding' : '/dashboard');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to save business profile.';
       setFormError(`Save failed: ${msg}`);

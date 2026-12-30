@@ -10,7 +10,6 @@ import {
   Sparkles,
   TrendingUp,
   X,
-  Zap,
 } from 'lucide-react';
 import { useCarbonLens } from '../context/CarbonLensContext';
 import { Badge, PageHeader } from '../components/ui/Badges';
@@ -24,62 +23,61 @@ import {
 import { formatCo2e, formatInr } from '../utils/calculations';
 
 export const RecommendationsPage: React.FC = () => {
-  const { business, user, isDemoAccount, recommendations, tasks, addTask, backendHealth, notify } = useCarbonLens();
+  const { business, user, isDemoAccount, recommendations, tasks, addTask, notify } = useCarbonLens();
   const navigate = useNavigate();
 
   const [bundle, setBundle] = useState<RecommendationsBundleDto | null>(null);
   const [trackedRecIds, setTrackedRecIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [categoryFilter, setCategoryFilter] = useState<string>('All');
   const [selectedRec, setSelectedRec] = useState<DynamicRecommendationDto | null>(null);
-  const [useSgewDemo, setUseSgewDemo] = useState(false);
 
   const ownBizId = business.businessId || user?.business_id || '';
-  const activeBizId = useSgewDemo ? 'SGEW-DEMO-001' : ownBizId;
-  const canCallApi = Boolean(backendHealth && user && !isDemoAccount && activeBizId);
+  const canCallApi = Boolean(user && !isDemoAccount && ownBizId);
 
-  const loadRecommendations = async (forceSgew = useSgewDemo) => {
+  const loadRecommendations = async () => {
     if (!canCallApi) return;
     setLoading(true);
+    setLoadError(null);
     try {
-      const bizData = forceSgew
-        ? {
-            business_id: 'SGEW-DEMO-001',
-            business_name: 'Shree Ganesh Engineering Works',
-            industry_type: 'Auto Components & Metal Forging',
-            electricity_kwh: 80000,
-            electricity_tariff_inr: 10.0,
-            power_factor: 0.94,
-            diesel_litres: 600,
-            petrol_litres: 250,
-            lpg_kg: 180,
-            production_quantity: 10000,
-            production_unit: 'units',
-            roof_area_sq_ft: 18000,
-          }
-        : {
-            business_id: ownBizId,
-            business_name: business.businessName,
-            industry_type: business.industryType,
-            electricity_kwh: business.monthlyElectricityKwh,
-            electricity_tariff_inr: business.electricityTariffInr,
-            power_factor: business.powerFactor,
-            diesel_litres: business.monthlyDieselLitres,
-            petrol_litres: business.monthlyPetrolLitres ?? 0,
-            lpg_kg: business.monthlyLpgKg,
-            production_quantity: business.productionOutputMonthly,
-            production_unit: business.productionUnit,
-            roof_area_sq_ft: business.roofAreaSqFt,
-          };
+      const bizData = {
+        business_id: ownBizId,
+        business_name: business.businessName,
+        industry_type: business.industryType,
+        electricity_kwh: business.monthlyElectricityKwh,
+        electricity_tariff_inr: business.electricityTariffInr,
+        power_factor: business.powerFactor,
+        diesel_litres: business.monthlyDieselLitres,
+        petrol_litres: business.monthlyPetrolLitres ?? 0,
+        lpg_kg: business.monthlyLpgKg,
+        production_quantity: business.productionOutputMonthly,
+        production_unit: business.productionUnit,
+        roof_area_sq_ft: business.roofAreaSqFt,
+      };
+
+      // Guard missing tariff/PF when electricity > 0 so user sees an exact friendly prompt instead of HTTP 422
+      if (bizData.electricity_kwh > 0 && (!bizData.electricity_tariff_inr || bizData.electricity_tariff_inr <= 0)) {
+        setLoadError('Electricity tariff (₹/kWh) is missing. Update Energy Profile to compute financial savings and recommendations.');
+        setBundle(null);
+        return;
+      }
+      if (bizData.electricity_kwh > 0 && (bizData.power_factor < 0 || bizData.power_factor > 1)) {
+        setLoadError('Power Factor must be between 0 and 1.0. Update Energy Profile to generate recommendations.');
+        setBundle(null);
+        return;
+      }
 
       const [res, actRes] = await Promise.all([
-        apiGenerateRecommendations(bizData.business_id, bizData),
-        apiListActions(bizData.business_id),
+        apiGenerateRecommendations(ownBizId, bizData),
+        apiListActions(ownBizId),
       ]);
       setBundle(res);
       setTrackedRecIds(new Set(actRes.actions.map((a) => a.recommendation_id || '').filter(Boolean)));
     } catch (err) {
-      notify('error', 'Failed to generate recommendations', err instanceof Error ? err.message : 'Check backend.');
+      const msg = err instanceof Error ? err.message : 'Unable to generate recommendations.';
+      setLoadError(msg);
+      notify('error', 'Failed to generate recommendations', msg);
     } finally {
       setLoading(false);
     }
@@ -158,7 +156,7 @@ export const RecommendationsPage: React.FC = () => {
       setTrackedRecIds(new Set(tasks.map((t) => t.recommendationId || '').filter(Boolean)));
       return;
     }
-    if (canCallApi) loadRecommendations(useSgewDemo);
+    if (canCallApi) loadRecommendations();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     isDemoAccount,
@@ -174,7 +172,6 @@ export const RecommendationsPage: React.FC = () => {
     business.monthlyLpgKg,
     business.productionOutputMonthly,
     business.roofAreaSqFt,
-    useSgewDemo,
   ]);
 
   const recs = bundle?.recommendations ?? [];
@@ -206,16 +203,16 @@ export const RecommendationsPage: React.FC = () => {
       return;
     }
     if (!canCallApi) {
-      notify('warning', 'Sign in required', 'Start FastAPI on port 8000 and sign in to save actions.');
+      notify('warning', 'Sign in required', 'Sign in to an active business account to save actions.');
       return;
     }
     if (trackedRecIds.has(rec.id)) {
-      notify('info', 'Already in Action Tracker', `"${rec.title}" is already tracked for ${activeBizId}.`);
+      notify('info', 'Already in Action Tracker', `"${rec.title}" is already tracked for ${ownBizId}.`);
       return;
     }
     try {
       await apiCreateAction({
-        business_id: activeBizId,
+        business_id: ownBizId,
         recommendation_id: rec.id,
         title: rec.title,
         responsible_person: 'Unassigned (Assign Lead)',
@@ -241,14 +238,7 @@ export const RecommendationsPage: React.FC = () => {
         badge="Rule-Based Engine"
         actions={
           <>
-            <button
-              onClick={() => setUseSgewDemo((v) => !v)}
-              className={useSgewDemo ? 'cl-btn-teal text-xs' : 'cl-btn-secondary text-xs'}
-            >
-              <Zap className="h-3.5 w-3.5" />
-              {useSgewDemo ? 'Showing SGEW Demo (80k kWh)' : 'Load SGEW Demo (80k kWh @ ₹10)'}
-            </button>
-            <button onClick={() => loadRecommendations(useSgewDemo)} className="cl-btn-secondary text-xs" disabled={loading}>
+            <button onClick={loadRecommendations} className="cl-btn-secondary text-xs" disabled={loading}>
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
             </button>
             <button onClick={() => navigate('/carbontwin')} className="cl-btn-primary text-xs">
@@ -258,9 +248,24 @@ export const RecommendationsPage: React.FC = () => {
         }
       />
 
-      {!backendHealth && (
-        <div className="mb-6 rounded-xl border border-[#EFE1BE] bg-[#FFF7E6] p-4 text-xs text-[#9A5B0B]">
-          FastAPI backend offline on port <code className="font-mono">8000</code>. Start the backend server to run dynamic recommendation generation.
+      {loading && !bundle && (
+        <div className="cl-card p-8 text-center text-xs text-[#475569]">
+          <RefreshCw className="mx-auto mb-2 h-5 w-5 animate-spin text-[#00A676]" />
+          Analyzing your electricity, fuel, tariff &amp; production data...
+        </div>
+      )}
+
+      {loadError && (
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-4 text-xs text-[#991B1B]">
+          <span><strong>Recommendations unavailable:</strong> {loadError}</span>
+          <div className="flex gap-2">
+            <button onClick={() => navigate('/register-business')} className="cl-btn-secondary py-1 px-2.5 text-[11px]">
+              Update Energy Profile
+            </button>
+            <button onClick={loadRecommendations} className="cl-btn-secondary py-1 px-2.5 text-[11px]">
+              Retry
+            </button>
+          </div>
         </div>
       )}
 
@@ -275,7 +280,6 @@ export const RecommendationsPage: React.FC = () => {
               {bundle.baseline_summary.energy_intensity_kwh_per_unit !== null && (
                 <> · Intensity: <strong>{bundle.baseline_summary.energy_intensity_kwh_per_unit} kWh/{bundle.baseline_summary.production_unit}</strong></>
               )}
-              {useSgewDemo && <span className="ml-2 font-bold">[Shree Ganesh Engineering Works — Illustrative Demo]</span>}
             </div>
           </div>
 
@@ -287,8 +291,27 @@ export const RecommendationsPage: React.FC = () => {
                   <li key={m}>{m}</li>
                 ))}
               </ul>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button onClick={() => navigate('/documents')} className="cl-btn-primary py-1.5 text-[11px]">
+                  Upload Bills (Document Intelligence)
+                </button>
+                <button onClick={() => navigate('/register-business')} className="cl-btn-secondary py-1.5 text-[11px]">
+                  Enter Energy Data Manually
+                </button>
+              </div>
             </div>
           )}
+
+          {recs.length === 0 ? (
+            <div className="cl-card p-8 text-center">
+              <Sparkles className="mx-auto mb-2 h-6 w-6 text-[#D4AF37]" />
+              <h3 className="text-sm font-bold text-[#0B2F24]">No Recommendations Generated Yet</h3>
+              <p className="mt-1 text-xs text-[#475569] max-w-md mx-auto">
+                CarbonLens only recommends actions backed by your actual electricity, fuel, and production data. Add your monthly records above to unlock ranked ROI opportunities.
+              </p>
+            </div>
+          ) : (
+            <>
 
           {/* Smart Ranking 3 Leaderboards */}
           <div className="grid gap-4 lg:grid-cols-3 mb-6">
@@ -438,6 +461,8 @@ export const RecommendationsPage: React.FC = () => {
               );
             })}
           </div>
+            </>
+          )}
         </>
       )}
 

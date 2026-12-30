@@ -30,6 +30,9 @@ const CATEGORY_LABELS: Record<DocumentCategory, string> = {
 
 export const DocumentsPage: React.FC = () => {
   const {
+    user,
+    isDemoAccount,
+    business,
     documents,
     addDocument,
     updateDocument,
@@ -106,16 +109,16 @@ export const DocumentsPage: React.FC = () => {
     try {
       let backendDocId: string | undefined;
       let backendUp: Awaited<ReturnType<typeof apiUploadDocument>> | null = null;
-      if (backendHealth) {
+      if (user && !isDemoAccount) {
         try {
           setProgress({
             pct: 18,
             stage:
-              uploadCategory === 'electricity_bill' && backendHealth.ocr?.vision_api_configured
+              uploadCategory === 'electricity_bill' && backendHealth?.ocr?.vision_api_configured
                 ? `Extracting via server Vision API (${backendHealth.ocr.vision_provider})...`
-                : 'Uploading file to FastAPI storage & running OCR...',
+                : 'Uploading file to server storage & running OCR...',
           });
-          backendUp = await apiUploadDocument(file, uploadCategory);
+          backendUp = await apiUploadDocument(file, uploadCategory, business.businessId || user.business_id || '');
           backendDocId = String(backendUp.document.id || '');
         } catch (upErr) {
           notify(
@@ -366,7 +369,7 @@ export const DocumentsPage: React.FC = () => {
         : 'Confirmed & verified. Synced with Carbon per Order, Scope 3, and Carbon Trust Score.',
     });
 
-    if (backendHealth && !selectedDoc.id.startsWith('doc-manual-')) {
+    if (user && !isDemoAccount && !selectedDoc.id.startsWith('doc-manual-')) {
       apiReviewDocument(selectedDoc.id, {
         review_status: stillMissing ? 'needs_manual_review' : 'approved',
         vendor_name: nextVendor,
@@ -789,7 +792,7 @@ export const DocumentsPage: React.FC = () => {
                         status: 'needs_review',
                         ocrNote: 'Marked for manual review by user.',
                       });
-                      if (backendHealth) {
+                      if (user && !isDemoAccount && !selectedDoc.id.startsWith('doc-manual-')) {
                         apiReviewDocument(selectedDoc.id, { review_status: 'needs_manual_review' }).catch(() => {});
                       }
                       notify('warning', 'Marked for manual review', selectedDoc.fileName);

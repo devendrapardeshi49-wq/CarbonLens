@@ -352,7 +352,20 @@ export const CarbonLensProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   // Restore session on mount (real token via /api/auth/me OR explicit demo mode)
   useEffect(() => {
-    refreshBackendHealth();
+    let cancelled = false;
+    const probeHealthWithRetry = async () => {
+      for (const delayMs of [0, 3000, 8000]) {
+        if (cancelled) return;
+        if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
+        if (cancelled) return;
+        const h = await checkBackendHealth();
+        if (h) {
+          if (!cancelled) setBackendHealth(h);
+          return;
+        }
+      }
+    };
+    probeHealthWithRetry();
     const boot = async () => {
       try {
         const token = getAuthToken();
@@ -406,6 +419,9 @@ export const CarbonLensProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
     };
     boot();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Persist scoped state ONLY when authenticated (never leaks across accounts)
@@ -444,6 +460,7 @@ export const CarbonLensProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setAuthToken(res.token);
     setIsDemoAccount(false);
     setUser(res.user);
+    refreshBackendHealth();
     if (res.user.role === 'admin') {
       resetStateEmpty();
     } else {
@@ -478,6 +495,7 @@ export const CarbonLensProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setAuthToken(res.token);
     setIsDemoAccount(false);
     setUser(res.user);
+    refreshBackendHealth();
     // Guarantee brand-new owner starts 100% EMPTY
     resetStateEmpty();
     setBusiness(mapBackendBusiness(res.business, name, email));

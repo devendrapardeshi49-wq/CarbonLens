@@ -45,17 +45,17 @@ export const DashboardPage: React.FC = () => {
     tasks,
     leakAlerts,
     orders,
-    backendHealth,
     openCalcDrawer,
     runFullDemoFlow,
   } = useCarbonLens();
   const navigate = useNavigate();
   const businessId = business.businessId || user?.business_id || '';
   const [backendActions, setBackendActions] = useState<ActionItemDto[] | null>(null);
+  const needsInitialData = !isDemoAccount && emissions.length === 0;
 
   useEffect(() => {
     setBackendActions(null);
-    if (!backendHealth || !user || isDemoAccount || !businessId) return;
+    if (!user || isDemoAccount || !businessId) return;
     let active = true;
     apiListActions(businessId)
       .then((res) => {
@@ -65,7 +65,7 @@ export const DashboardPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [backendHealth, user, isDemoAccount, businessId]);
+  }, [user, isDemoAccount, businessId]);
 
   const scopeData = [
     { name: 'Scope 1', value: Number((totals.scope1Kg / 1000).toFixed(2)) },
@@ -180,14 +180,39 @@ export const DashboardPage: React.FC = () => {
         }
       />
 
+      {/* Initial Data Collection Banner (only for real accounts with no activity records yet) */}
+      {needsInitialData && (
+        <div className="cl-card-beige mb-6 p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-[#D4AF37]/40">
+          <div>
+            <h2 className="text-sm font-bold text-[#0B2F24]">
+              Complete Initial Data Collection
+            </h2>
+            <p className="mt-1 text-xs text-[#475569] max-w-2xl">
+              Your business profile is saved, but no electricity, fuel, or purchase records have been added yet. CarbonLens will not display placeholder emissions for your account. Upload bills or enter monthly consumption to unlock live calculations, Carbon Trust Score, AI Recommendations &amp; ROI.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2 shrink-0">
+            <Link to="/documents" className="cl-btn-primary text-xs">
+              Upload Bills
+            </Link>
+            <Link to="/onboarding" className="cl-btn-secondary text-xs">
+              Setup Guide
+            </Link>
+            <Link to="/register-business" className="cl-btn-secondary text-xs">
+              Enter Energy Data
+            </Link>
+          </div>
+        </div>
+      )}
+
       {/* Focused 3-Card Top Row (cleaner above the fold) */}
       <div className="grid gap-4 sm:grid-cols-3 mb-6">
         <StatCard
           label="Total Monthly Footprint"
-          value={`${totals.totalTonnes.toFixed(2)} tCO₂e`}
-          trend={`${totals.unverifiedSharePct}% unverified proxy`}
-          trendPositive={totals.unverifiedSharePct < 30}
-          subtext={`${totals.duplicateBlockedCount} dup blocked`}
+          value={needsInitialData ? 'Pending data' : `${totals.totalTonnes.toFixed(2)} tCO₂e`}
+          trend={needsInitialData ? 'Add bills or fuel logs' : `${totals.unverifiedSharePct}% unverified proxy`}
+          trendPositive={!needsInitialData && totals.unverifiedSharePct < 30}
+          subtext={needsInitialData ? 'no records yet' : `${totals.duplicateBlockedCount} dup blocked`}
           icon={<TrendingDown className="h-5 w-5" />}
           accent="forest"
           tooltip="Monthly Scope 1 + Scope 2 + invoice-derived Scope 3 (duplicates excluded)."

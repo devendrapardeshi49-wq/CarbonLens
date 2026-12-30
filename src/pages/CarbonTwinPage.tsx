@@ -45,9 +45,9 @@ const SGEW_PRESET: CarbonTwinSimInput = {
 };
 
 export const CarbonTwinPage: React.FC = () => {
-  const { business, user, isDemoAccount, backendHealth, notify } = useCarbonLens();
+  const { business, user, isDemoAccount, notify } = useCarbonLens();
   const activeBizId = business.businessId || user?.business_id || '';
-  const canCallApi = Boolean(backendHealth && user && !isDemoAccount && activeBizId);
+  const canCallApi = Boolean(user && !isDemoAccount && activeBizId);
 
   const [usingPreset, setUsingPreset] = useState(false);
 
@@ -223,7 +223,7 @@ export const CarbonTwinPage: React.FC = () => {
       return;
     }
     if (!canCallApi) {
-      notify('warning', 'Sign in required', 'Start FastAPI on port 8000 and sign in to save scenarios.');
+      notify('warning', 'Sign in required', 'Sign in to an active business account to save scenarios.');
       return;
     }
     setSaving(true);
@@ -280,15 +280,10 @@ export const CarbonTwinPage: React.FC = () => {
         }
       />
 
-      {!backendHealth && (
-        <div className="mb-6 rounded-xl border border-[#EFE1BE] bg-[#FFF7E6] p-4 text-xs text-[#9A5B0B]">
-          FastAPI backend offline on port <code className="font-mono">8000</code>. Start the backend server to run CarbonTwin simulations &amp; save scenarios.
-        </div>
-      )}
-
       {simError && (
-        <div className="mb-6 rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-3.5 text-xs text-[#991B1B]">
-          <strong>Simulation error:</strong> {simError}
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-3.5 text-xs text-[#991B1B]">
+          <span><strong>Simulation error:</strong> {simError}</span>
+          <button type="button" onClick={() => runSim(input)} className="cl-btn-secondary py-1 px-2.5 text-[11px]">Retry</button>
         </div>
       )}
 
@@ -469,7 +464,9 @@ export const CarbonTwinPage: React.FC = () => {
               </div>
             </>
           ) : (
-            <div className="py-16 text-center text-xs text-[#475569]">Running CarbonTwin simulation...</div>
+            <div className="py-16 text-center text-xs text-[#475569]">
+              {simError ? 'Fix the error above and click Retry to run your simulation.' : 'Adjust the baseline kWh, fuel, or intervention inputs on the left to calculate live CarbonTwin results.'}
+            </div>
           )}
         </div>
       </div>
